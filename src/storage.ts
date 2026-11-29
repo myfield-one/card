@@ -64,7 +64,7 @@ const AI_LANGUAGES_KEY = "mycard.aiLanguages";
 const AI_DOWNLOADED_LANGUAGES_KEY = "mycard.aiDownloadedLanguages";
 const ONBOARDING_SEEN_KEY = "mycard.onboardingSeen";
 const SYNC_RECONNECT_DISMISSED_KEY = "mycard.syncReconnectDismissed";
-const SYNC_RECONNECTED_KEY = "mycard.syncReconnected";
+export const SYNC_RECONNECTED_KEY = "mycard.syncReconnected";
 
 const CARD_DB_NAME = "mycard";
 const CARD_DB_VERSION = 4;
@@ -348,6 +348,15 @@ export async function loadCardAssetDataUrl(asset: CardAsset): Promise<string | u
   });
 }
 
+export async function loadLocalAssetIds(): Promise<string[]> {
+  const db = await openCardDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(ASSET_STORE, "readonly").objectStore(ASSET_STORE).getAllKeys();
+    request.onsuccess = () => resolve(request.result.filter((key): key is string => typeof key === "string"));
+    request.onerror = () => reject(request.error);
+  });
+}
+
 export async function loadLocalAssetRecord(id: string): Promise<LocalAssetRecord | undefined> {
   const db = await openCardDb();
   return new Promise<LocalAssetRecord | undefined>((resolve, reject) => {
@@ -513,12 +522,16 @@ export function markSyncReconnectDismissed(): void {
   localStorage.setItem(SYNC_RECONNECT_DISMISSED_KEY, "1");
 }
 
-export function hasReconnectedSync(): boolean {
-  return localStorage.getItem(SYNC_RECONNECTED_KEY) === "1";
+export function loadCardSyncIntent(): boolean | null {
+  return parseCardSyncIntent(localStorage.getItem(SYNC_RECONNECTED_KEY));
 }
 
-export function markSyncReconnected(): void {
-  localStorage.setItem(SYNC_RECONNECTED_KEY, "1");
+export function parseCardSyncIntent(value: string | null): boolean | null {
+  return value === "1" ? true : value === "0" ? false : null;
+}
+
+export function storeCardSyncIntent(enabled: boolean): void {
+  localStorage.setItem(SYNC_RECONNECTED_KEY, enabled ? "1" : "0");
 }
 
 // Local business-card recognition (see recognizer.ts/ocr.ts) — off by

@@ -216,6 +216,22 @@ export function changedCardSyncIndexEntries(base: CardSyncIndex, next: CardSyncI
   });
 }
 
+export function missingRemoteCardAssetIds(
+  merged: CardSyncIndex,
+  remote: CardSyncIndex,
+  localOrAttempted: ReadonlySet<string>,
+): string[] {
+  const remoteIds = new Set(remote.entries.flatMap((entry) => entry.deleted ? [] : entry.assetIds ?? []));
+  const missing = new Set<string>();
+  for (const entry of merged.entries) {
+    if (entry.deleted) continue;
+    for (const id of entry.assetIds ?? []) {
+      if (remoteIds.has(id) && !localOrAttempted.has(id)) missing.add(id);
+    }
+  }
+  return [...missing];
+}
+
 export function mergeCardRecord<T extends { updatedAt?: string; receivedAt?: string }>(local: T, remote: T): T {
   const localTime = Date.parse(local.updatedAt || local.receivedAt || "");
   const remoteTime = Date.parse(remote.updatedAt || remote.receivedAt || "");

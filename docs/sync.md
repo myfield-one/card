@@ -145,3 +145,17 @@ Implemented:
 
 Still requires live release verification with a real Myfield account and
 deployed bucket API before treating cloud sync as production-proven.
+
+## App sync status
+
+My Card, Settings and the Sync page use one presentation derived from the
+device's sync intent, authorization recovery, connectivity and sync results.
+A local-only device displays a disk icon. An offline configured device,
+authorization loss or an incomplete or failed sync displays a warning.
+A successful or running sync hides the icon. The Sync page shows the last
+complete sync in the current session and enables the action for its state.
+
+Successful authorization records the intent to sync in the existing
+`mycard.syncReconnected` marker. An explicit disconnect records local-only mode
+in the same marker. Card can still detect legacy keys that require authorization
+when there is no recorded intent.

@@ -1274,6 +1274,36 @@ body:has(.home-cards) {
   margin: 14px 12px 0;
 }
 
+.home-title-group {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.home-sync-status {
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: rgba(241, 239, 232, 0.65);
+  cursor: pointer;
+}
+.home-sync-status svg {
+  width: 18px;
+  height: 18px;
+}
+.home-sync-status:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+.home-sync-status[data-sync="offline"],
+.home-sync-status[data-sync="reconnect"],
+.home-sync-status[data-sync="error"] {
+  color: #f0c478;
+}
+
 .recipient-home-action {
   margin-top: 10px;
 }
@@ -1284,6 +1314,10 @@ body:has(.home-cards) {
   justify-content: center;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+#sync-last-row[hidden] {
+  display: none;
 }
 
 .card-removal-dialog {

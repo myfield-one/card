@@ -80,6 +80,8 @@ try {
   const syncStub = Buffer.from(`
     export const handleCardSyncAuthCallback = async () => null;
     export const needsCardSyncReconnect = async () => false;
+    export const isCardSyncAuthorizationError = () => false;
+    export const resetCardSyncRuntime = () => {};
     export const authorizeCardSync = async () => {};
     export const clearCardSyncAuthorization = async () => {};
     export const onCardSyncDisconnected = () => {};

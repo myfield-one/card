@@ -1,4 +1,4 @@
-import { createInstance } from "@myfield/sdk";
+import { ClientError, createInstance, type Instance } from "@myfield/sdk";
 import { BucketSyncClient } from "./bucket-sync-client";
 import { createCardSyncController } from "./card-sync-controller";
 import { importLegacyIdentity, needsSyncReconnect, readLegacyInstanceKey } from "./instance-auth";
@@ -10,15 +10,28 @@ const webBase = typeof env.VITE_WEB_BASE === "string" ? env.VITE_WEB_BASE.trim()
 const authUrl = typeof env.VITE_MYFIELD_AUTH_URL === "string" && env.VITE_MYFIELD_AUTH_URL.trim()
   ? env.VITE_MYFIELD_AUTH_URL.trim()
   : new URL("/auth/", webBase || "https://myfield.one").href;
-const instance = createInstance({ appId, authUrl });
-let preparingIdentity: Promise<void> | undefined;
+type SyncRuntime = { instance: Instance; preparingIdentity?: Promise<void> };
+let runtime: SyncRuntime | undefined;
+let disconnectedHandler: ((error?: ClientError) => void) | undefined;
+let unsubscribe: (() => void) | undefined;
 
-function prepareIdentity(): Promise<void> {
-  preparingIdentity ??= importLegacyIdentity(instance, () => readLegacyInstanceKey(appId)).catch((error) => {
-    preparingIdentity = undefined;
+function getRuntime(): SyncRuntime {
+  if (!runtime) {
+    const instance = createInstance({ appId, authUrl });
+    runtime = { instance };
+    unsubscribe = instance.on("state", (state, error) => {
+      if (state === "disconnected") disconnectedHandler?.(error);
+    });
+  }
+  return runtime;
+}
+
+function prepareIdentity(current: SyncRuntime): Promise<void> {
+  current.preparingIdentity ??= importLegacyIdentity(current.instance, () => readLegacyInstanceKey(appId)).catch((error) => {
+    current.preparingIdentity = undefined;
     throw error;
   });
-  return preparingIdentity;
+  return current.preparingIdentity;
 }
 
 export async function handleCardSyncAuthCallback(): Promise<"none" | "approved" | "handled"> {
@@ -26,8 +39,10 @@ export async function handleCardSyncAuthCallback(): Promise<"none" | "approved" 
   if (!searchParams.has("mf_request_id") || !searchParams.has("state") ||
     (!searchParams.has("mf_result") && !searchParams.has("error"))) return "none";
   try {
-    await prepareIdentity();
-    return await instance.resume(options) === "connected" ? "approved" : "handled";
+    const current = getRuntime();
+    await prepareIdentity(current);
+    if (current !== runtime) return "handled";
+    return await current.instance.resume(options) === "connected" && current === runtime ? "approved" : "handled";
   } catch (error) {
     console.warn("[sync] Card authorization could not be resumed", error);
     return "handled";
@@ -35,26 +50,38 @@ export async function handleCardSyncAuthCallback(): Promise<"none" | "approved" 
 }
 
 export async function authorizeCardSync(): Promise<void> {
-  await prepareIdentity();
-  await instance.connect(options);
+  const current = getRuntime();
+  await prepareIdentity(current);
+  if (current === runtime) await current.instance.connect(options);
 }
 
 export async function connectCardSync() {
-  await prepareIdentity();
-  if (await instance.resume(options) !== "connected") return null;
-  const remote = instance.remote.getBucket();
+  const current = getRuntime();
+  await prepareIdentity(current);
+  if (current !== runtime) return null;
+  const state = await current.instance.resume(options);
+  if (current !== runtime || state !== "connected") return null;
+  const remote = current.instance.remote.getBucket();
   const { bucketId, keyId, cryptoKey: bucketKey } = await remote.getBucketKey();
   return createCardSyncController(new BucketSyncClient(remote, { bucketId, keyId, bucketKey }));
 }
 
-export function onCardSyncDisconnected(handler: () => void): () => void {
-  return instance.on("state", (state) => {
-    if (state === "disconnected") handler();
-  });
+export function onCardSyncDisconnected(handler: (error?: ClientError) => void): void {
+  disconnectedHandler = handler;
+}
+
+export function resetCardSyncRuntime(): void {
+  unsubscribe?.();
+  unsubscribe = undefined;
+  runtime = undefined;
+}
+
+export function isCardSyncAuthorizationError(error: unknown): boolean {
+  return error instanceof ClientError && error.code === "NOT_AUTHORIZED";
 }
 
 export async function clearCardSyncAuthorization(): Promise<void> {
-  await instance.disconnect();
+  await getRuntime().instance.disconnect();
 }
 
 export function needsCardSyncReconnect(reconnected: boolean, dismissed = false): Promise<boolean> {

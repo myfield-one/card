@@ -48,11 +48,13 @@ import {
   markAiLanguageDownloaded,
   defaultAiLanguagesForLocale,
   hasDismissedSyncReconnect,
-  hasReconnectedSync,
+  loadCardSyncIntent,
+  parseCardSyncIntent,
+  storeCardSyncIntent,
+  SYNC_RECONNECTED_KEY,
   hasSeenOnboarding,
   markOnboardingSeen,
   markSyncReconnectDismissed,
-  markSyncReconnected,
 } from "./storage";
 import { warmUpOcrLanguages, recognizeCardImage, cropToCardFrame } from "./ocr";
 import { parseContactFields, type RecognizedField, type FieldType } from "./recognizer";
@@ -63,10 +65,14 @@ import {
   clearCardSyncAuthorization,
   connectCardSync,
   handleCardSyncAuthCallback,
+  isCardSyncAuthorizationError,
   needsCardSyncReconnect,
   onCardSyncDisconnected,
+  resetCardSyncRuntime,
 } from "./sync/cloud";
 import type { createCardSyncController } from "./sync/card-sync-controller";
+
+import { deriveCardSyncPresentation, type CardSyncIssue } from "./sync/presentation";
 
 declare const __APP_VERSION__: string;
 
@@ -581,10 +587,24 @@ let syncReconnectOffered = false;
 let syncReconnectAfterOnboarding = false;
 let stackRenderSeq = 0;
 
-function stackHeaderHtml(): string {
+function homeSyncIconHtml({ kind, icon, label: text }: ReturnType<typeof syncPresentation>): string {
+  if (!icon) return "";
+  const label = esc(text);
+  const path = icon === "local"
+    ? "M6.2 4h11.6l2.2 7v7.5c0 1.1-.9 2-2 2H6c-1.1 0-2-.9-2-2V11l2.2-7Zm1.1 1.5L5.8 10h12.4l-1.5-4.5H7.3ZM5.5 11.5v7c0 .28.22.5.5.5h12a.5.5 0 0 0 .5-.5v-7h-13Zm2.25 4.25h1.8v1.5h-1.8v-1.5Zm3.2 0h5.3v1.5h-5.3v-1.5Z"
+    : "M12 3.5a8.5 8.5 0 1 1 0 17 8.5 8.5 0 0 1 0-17Zm0 1.5a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm-.75 3.4h1.5v5.7h-1.5V8.4Zm0 7.1h1.5v1.7h-1.5v-1.7Z";
+  return `<button type="button" class="home-sync-status" id="home-sync-status-btn" data-sync="${kind}" aria-label="${label}" title="${label}">
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${path}" /></svg>
+  </button>`;
+}
+
+function stackHeaderHtml(sync = syncPresentation()): string {
   return `
     <div class="stack-header">
-      <span class="stack-title">${esc(t("myCard"))}</span>
+      <div class="home-title-group">
+        <span class="stack-title">${esc(t("myCard"))}</span>
+        <span id="home-sync-status">${homeSyncIconHtml(sync)}</span>
+      </div>
       <div class="stack-header-actions">
         <button type="button" class="icon-btn" id="received-quick-btn" aria-label="${esc(t("receivedCards"))}"><span class="wallet-icon" aria-hidden="true"></span></button>
         ${moreButtonHtml("more-menu-btn")}
@@ -597,6 +617,9 @@ function wireStackHeader(): void {
   const openReceived = () => void renderReceivedPage();
   document.getElementById("received-quick-btn")!.addEventListener("click", openReceived);
   document.getElementById("received-entry-btn")?.addEventListener("click", openReceived);
+  document.getElementById("home-sync-status")!.addEventListener("click", (event) => {
+    if ((event.target as Element).closest("#home-sync-status-btn")) renderSyncPage(renderStack);
+  });
   document.getElementById("more-menu-btn")!.addEventListener("click", () => openMoreMenu());
 }
 
@@ -632,9 +655,10 @@ export async function renderStack(): Promise<void> {
   const mine = await loadMine();
   if (seq !== stackRenderSeq || currentView.kind !== "mine-stack") return;
 
+  const sync = syncPresentation();
   const homeHintHtml = mine.length
     ? `<p class="home-guidance">${esc(t(homeInstallHintKey()))}</p>`
-    : `<p class="home-guidance">${esc(t("homeSyncHint"))} <button type="button" class="inline-link-btn" id="home-sync-tip-btn">${esc(t("syncSettings"))}</button></p>`;
+    : `<p class="home-guidance" id="home-sync-tip"${sync.kind === "local" ? "" : " hidden"}>${esc(t("homeSyncHint"))} <button type="button" class="inline-link-btn" id="home-sync-tip-btn">${esc(t("syncSettings"))}</button></p>`;
 
   const bodyHtml = mine.length
     ? (() => {
@@ -668,7 +692,7 @@ export async function renderStack(): Promise<void> {
       `;
 
   stage.innerHTML = `
-    ${stackHeaderHtml()}
+    ${stackHeaderHtml(sync)}
     <div class="home-cards" role="region" aria-label="${esc(t("myCard"))}" tabindex="0">${bodyHtml}</div>
     <div class="btn-row home-actions">
       <button type="button" class="btn ${mine.length ? "btn-secondary" : "btn-primary"}" id="stack-new-card-btn">${esc(t("newCard"))}</button>
@@ -690,6 +714,7 @@ export async function renderStack(): Promise<void> {
   wireStackHeader();
 
   if (!hasSeenOnboarding() && !onboardingDismissedThisPageLoad) showOnboarding();
+  if (cardSyncIssue === "authorization") void offerSyncReconnect();
 }
 
 // First-run overlay — a 1/2/3 walkthrough plus a privacy line. It shows at
@@ -1265,6 +1290,77 @@ let cardSyncPushRequested = false;
 let cardSyncBootstrapPromise: Promise<void> | null = null;
 let cardSyncRecoveryListenersStarted = false;
 let lastCardSyncRecoveryAt = 0;
+let cardSyncIntent = loadCardSyncIntent();
+let cardSyncConfigured = cardSyncIntent === true;
+let cardSyncIssue: CardSyncIssue | null = null;
+let cardSyncLastSuccess: string | null = null;
+let cardSyncGeneration = 0;
+let cardSyncAuthorizing = false;
+let cardSyncDisconnecting = false;
+
+function syncPresentation() {
+  const presentation = deriveCardSyncPresentation({
+    configured: cardSyncConfigured,
+    online: navigator.onLine,
+    busy: cardSyncAuthorizing || cardSyncDisconnecting || Boolean(cardSyncBootstrapPromise) || cardSyncPushing,
+    issue: cardSyncIssue,
+    synchronized: Boolean(cardSyncLastSuccess && cardSyncController),
+  });
+  const labels = {
+    local: "syncLocalOnly",
+    offline: "syncOffline",
+    syncing: "syncSyncing",
+    reconnect: "syncReconnectNeeded",
+    error: "syncNeedsAttention",
+    synced: "syncSynced",
+  } as const;
+  const detail = presentation.kind === "offline" ? t("syncOfflineDetail")
+    : presentation.kind === "reconnect" ? t("syncReconnectDetail")
+      : presentation.kind === "error"
+        ? t(cardSyncIssue === "incomplete" ? "syncIncompleteDetail" : "syncRetryDetail")
+        : "";
+  return {
+    ...presentation,
+    label: t(labels[presentation.kind]),
+    detail,
+    actionLabel: t(presentation.kind === "reconnect" ? "syncReconnectAction"
+      : presentation.action === "connect" ? "syncConnect" : "syncNow"),
+  };
+}
+
+function updateCardSyncUi(): void {
+  const state = syncPresentation();
+  const statusIcon = document.getElementById("home-sync-status");
+  if (statusIcon && statusIcon.firstElementChild?.getAttribute("data-sync") !== (state.icon ? state.kind : undefined)) {
+    statusIcon.innerHTML = homeSyncIconHtml(state);
+  }
+  const homeTip = document.getElementById("home-sync-tip");
+  if (homeTip) homeTip.hidden = state.kind !== "local";
+  const settingsStatus = document.getElementById("sync-entry-status");
+  if (settingsStatus) settingsStatus.textContent = state.label;
+
+  const status = document.getElementById("sync-state-label");
+  if (!status) return;
+  status.textContent = state.label;
+  const detail = document.getElementById("sync-state-detail")!;
+  detail.hidden = !state.detail;
+  detail.textContent = state.detail;
+  detail.classList.toggle("sync-error", state.kind === "error");
+  const lastSync = document.getElementById("sync-last-row")!;
+  lastSync.hidden = !cardSyncLastSuccess;
+  lastSync.lastElementChild!.textContent = cardSyncLastSuccess ? new Date(cardSyncLastSuccess).toLocaleString() : "";
+  const action = document.getElementById("sync-action-btn") as HTMLButtonElement;
+  action.textContent = state.actionLabel;
+  action.disabled = !state.actionEnabled;
+  const disconnect = document.getElementById("sync-disconnect-btn") as HTMLButtonElement;
+  disconnect.disabled = !state.disconnectEnabled || cardSyncDisconnecting;
+}
+
+function recordCardSyncEnabled(): void {
+  cardSyncIntent = true;
+  cardSyncConfigured = true;
+  if (loadCardSyncIntent() !== true) storeCardSyncIntent(true);
+}
 
 async function refreshCurrentViewAfterSync(): Promise<void> {
   invalidateReceivedPageSnapshot();
@@ -1330,36 +1426,86 @@ function disposeCardSyncController(): void {
 }
 
 async function resetCardSyncAuthorization(): Promise<void> {
+  if (cardSyncDisconnecting) return;
+  cardSyncDisconnecting = true;
+  cardSyncGeneration += 1;
   disposeCardSyncController();
-  await clearCardSyncAuthorization();
+  updateCardSyncUi();
+  try {
+    await clearCardSyncAuthorization();
+    storeCardSyncIntent(false);
+    cardSyncIntent = false;
+    cardSyncConfigured = false;
+    cardSyncIssue = null;
+    cardSyncLastSuccess = null;
+    cardSyncPushRequested = false;
+    showToast(t("syncLocalOnly"));
+  } catch (error) {
+    console.warn("[sync] Card disconnect failed", error);
+    cardSyncIssue = "connection";
+    showToast(t("syncNeedsAttention"));
+  } finally {
+    cardSyncDisconnecting = false;
+    updateCardSyncUi();
+  }
 }
 
-async function bootstrapCardSync(): Promise<void> {
+function bootstrapCardSync(): Promise<void> {
+  if (cardSyncIntent === false || cardSyncDisconnecting) return Promise.resolve();
   if (cardSyncController) {
     startCardSyncHints();
-    return;
+    return Promise.resolve();
   }
-  if (!cardSyncBootstrapPromise) {
-    cardSyncBootstrapPromise = (async () => {
-      try {
-        cardSyncController = await connectCardSync();
-        if (cardSyncController) markSyncReconnected();
-        startCardSyncHints();
-      } catch (error) {
-        // Existing sync context can expire or be cleared server-side. Startup
-        // should stay local-first and let the Sync settings page re-authorize.
-        console.warn("[sync] could not connect from existing context", error);
-        cardSyncController = null;
-        cardSyncHintsStarted = false;
-      } finally {
-        cardSyncBootstrapPromise = null;
+  if (cardSyncBootstrapPromise) return cardSyncBootstrapPromise;
+
+  const generation = cardSyncGeneration;
+  const pending = (async () => {
+    try {
+      if (!cardSyncConfigured && await needsCardSyncReconnect(false) && generation === cardSyncGeneration) {
+        cardSyncConfigured = true;
+        cardSyncIssue = "authorization";
+        updateCardSyncUi();
       }
-    })();
-  }
-  await cardSyncBootstrapPromise;
+      if (generation !== cardSyncGeneration || !navigator.onLine) return;
+
+      const controller = await connectCardSync();
+      if (generation !== cardSyncGeneration || loadCardSyncIntent() === false) {
+        controller?.dispose();
+        return;
+      }
+      if (controller) {
+        cardSyncController = controller;
+        cardSyncIssue = null;
+        recordCardSyncEnabled();
+        startCardSyncHints();
+      } else if (cardSyncConfigured) {
+        cardSyncIssue = "authorization";
+      }
+    } catch (error) {
+      if (generation !== cardSyncGeneration) return;
+      console.warn("[sync] could not restore Card sync", error);
+      if (isCardSyncAuthorizationError(error)) {
+        cardSyncConfigured = true;
+        cardSyncIssue = "authorization";
+      } else if (cardSyncConfigured) {
+        cardSyncIssue = "connection";
+      }
+    }
+  })().finally(() => {
+    if (cardSyncBootstrapPromise === pending) cardSyncBootstrapPromise = null;
+    updateCardSyncUi();
+  });
+  cardSyncBootstrapPromise = pending;
+  updateCardSyncUi();
+  return pending;
 }
 
 function scheduleCardSyncPush(): void {
+  if (cardSyncIntent === false || cardSyncDisconnecting) return;
+  if (!navigator.onLine) {
+    void bootstrapCardSync();
+    return;
+  }
   cardSyncPushRequested = true;
   if (!cardSyncController) {
     startBackgroundCardSync();
@@ -1378,24 +1524,32 @@ function scheduleCardSyncPush(): void {
 
 async function runCardSyncNow(): Promise<void> {
   clearCardSyncPushTimers();
+  if (cardSyncDisconnecting || !navigator.onLine) return;
+  const controller = cardSyncController;
+  if (!controller) return;
   if (cardSyncPushing) {
     cardSyncPushPending = true;
     return;
   }
-  if (!cardSyncController) {
-    startBackgroundCardSync();
-    return;
-  }
   cardSyncPushing = true;
   cardSyncPushRequested = false;
+  updateCardSyncUi();
   try {
-    const result = await cardSyncController.syncNow();
-    if (result.status.lastError) console.warn("[sync] sync failed", result.status.lastError);
+    const result = await controller.syncNow();
+    if (controller !== cardSyncController) return;
+    const { lastError, incomplete, lastSyncedAt } = result.status;
+    if (lastError) console.warn("[sync] sync failed", lastError);
+    cardSyncIssue = lastError ? "connection" : incomplete ? "incomplete" : null;
+    if (!cardSyncIssue && lastSyncedAt) {
+      cardSyncLastSuccess = lastSyncedAt;
+    }
     if (result.changed) await refreshCurrentViewAfterSync();
   } catch (error) {
+    if (controller === cardSyncController) cardSyncIssue = "connection";
     console.error("[sync] unexpected sync failure", error);
   } finally {
     cardSyncPushing = false;
+    updateCardSyncUi();
     if (cardSyncPushPending || cardSyncPushRequested) {
       cardSyncPushPending = false;
       scheduleCardSyncPush();
@@ -1403,18 +1557,44 @@ async function runCardSyncNow(): Promise<void> {
   }
 }
 
-function startBackgroundCardSync(): Promise<void> {
-  return (async () => {
-    await bootstrapCardSync();
-    if (cardSyncController) await runCardSyncNow();
-  })();
+async function startBackgroundCardSync(): Promise<void> {
+  const generation = cardSyncGeneration;
+  await bootstrapCardSync();
+  if (generation === cardSyncGeneration) await runCardSyncNow();
+}
+
+async function connectCardSyncFromUi(): Promise<void> {
+  if (cardSyncDisconnecting || cardSyncAuthorizing || !navigator.onLine) return;
+  cardSyncAuthorizing = true;
+  const generation = cardSyncGeneration;
+  updateCardSyncUi();
+  try {
+    await authorizeCardSync();
+    if (generation !== cardSyncGeneration) return;
+    recordCardSyncEnabled();
+    await startBackgroundCardSync();
+  } catch (error) {
+    if (generation !== cardSyncGeneration) return;
+    if (cardSyncConfigured && isCardSyncAuthorizationError(error)) cardSyncIssue = "authorization";
+    console.warn("[sync] Card authorization failed", error);
+    showToast(t("syncNeedsAttention"));
+  } finally {
+    cardSyncAuthorizing = false;
+    updateCardSyncUi();
+  }
 }
 
 async function offerSyncReconnect(): Promise<void> {
-  if (syncReconnectOffered) return;
+  if (syncReconnectOffered || cardSyncIntent === false) return;
   syncReconnectOffered = true;
-  const connected = Boolean(cardSyncController) || hasReconnectedSync();
+  const generation = cardSyncGeneration;
+  const connected = Boolean(cardSyncController) || cardSyncIntent === true;
   if (!await needsCardSyncReconnect(connected, hasDismissedSyncReconnect())) return;
+  if (generation !== cardSyncGeneration || cardSyncController) return;
+  if (currentView.kind !== "mine-stack" || !document.getElementById("stack-new-card-btn")) {
+    syncReconnectOffered = false;
+    return;
+  }
   if (document.getElementById("onboarding-overlay")) {
     syncReconnectAfterOnboarding = true;
     return;
@@ -1443,18 +1623,9 @@ function showSyncReconnectNotice(): void {
     document.getElementById("sync-reconnect-overlay")?.remove();
   };
   document.getElementById("sync-reconnect-later-btn")!.addEventListener("click", close);
-  document.getElementById("sync-reconnect-btn")!.addEventListener("click", async () => {
+  document.getElementById("sync-reconnect-btn")!.addEventListener("click", () => {
     close();
-    try {
-      await authorizeCardSync();
-      if (await ensureCardSyncController()) {
-        await runCardSyncNow();
-        showToast(t("syncConnected"));
-      }
-    } catch (error) {
-      console.warn("[sync] Card authorization failed", error);
-      showToast(t("syncNeedsAttention"));
-    }
+    void connectCardSyncFromUi();
   });
 }
 
@@ -1468,8 +1639,39 @@ function startCardSyncRecovery(): void {
 function startCardSyncRecoveryListeners(): void {
   if (cardSyncRecoveryListenersStarted) return;
   cardSyncRecoveryListenersStarted = true;
-  onCardSyncDisconnected(disposeCardSyncController);
-  window.addEventListener("online", startCardSyncRecovery);
+  onCardSyncDisconnected((error) => {
+    disposeCardSyncController();
+    if (cardSyncConfigured && !cardSyncDisconnecting) {
+      cardSyncIssue = !error || isCardSyncAuthorizationError(error) ? "authorization" : "connection";
+    }
+    updateCardSyncUi();
+  });
+  window.addEventListener("online", () => {
+    updateCardSyncUi();
+    lastCardSyncRecoveryAt = 0;
+    startCardSyncRecovery();
+  });
+  window.addEventListener("offline", updateCardSyncUi);
+  window.addEventListener("storage", (event) => {
+    if (event.storageArea !== localStorage || event.key !== SYNC_RECONNECTED_KEY) return;
+    const intent = parseCardSyncIntent(event.newValue);
+    if (intent === cardSyncIntent) return;
+    cardSyncIntent = intent;
+    cardSyncConfigured = intent === true;
+    cardSyncLastSuccess = null;
+    cardSyncIssue = null;
+    if (intent === false) {
+      cardSyncGeneration += 1;
+      cardSyncBootstrapPromise = null;
+      cardSyncPushRequested = false;
+      syncReconnectAfterOnboarding = false;
+      document.getElementById("sync-reconnect-overlay")?.remove();
+      disposeCardSyncController();
+      resetCardSyncRuntime();
+    }
+    updateCardSyncUi();
+    if (intent === true) void startBackgroundCardSync();
+  });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") startCardSyncRecovery();
   });
@@ -1855,12 +2057,6 @@ export function renderSettingsPage(): void {
   currentView = { kind: "other" };
   const currentName = LOCALES.find((l) => l.code === loadLocale())?.name || "English";
   const aiLabel = isAiEnabled() ? t("on") : t("off");
-  const syncStatus = cardSyncController?.status();
-  const syncLabel = syncStatus?.connected
-    ? t(syncStatus.running ? "syncSyncing" : "syncConnected")
-    : cardSyncBootstrapPromise
-      ? t("syncSyncing")
-      : t("syncLocalOnly");
   stage.innerHTML = `
     <div class="top-bar top-bar-back">
       <button type="button" class="icon-btn" id="settings-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
@@ -1877,7 +2073,7 @@ export function renderSettingsPage(): void {
       </button>
       <button type="button" class="settings-row" id="sync-entry-btn">
         <span>${esc(t("syncSettings"))}</span>
-        <span>${esc(syncLabel)} &rsaquo;</span>
+        <span><span id="sync-entry-status">${esc(syncPresentation().label)}</span> &rsaquo;</span>
       </button>
       <button type="button" class="settings-row" id="export-entry-btn">
         <span>${esc(t("exportData"))}</span>
@@ -1896,35 +2092,14 @@ export function renderSettingsPage(): void {
   document.getElementById("settings-back-btn")!.addEventListener("click", () => void renderStack());
   document.getElementById("language-entry-btn")!.addEventListener("click", () => renderLanguagePage());
   document.getElementById("ai-entry-btn")!.addEventListener("click", () => renderAiSettingsPage());
-  document.getElementById("sync-entry-btn")!.addEventListener("click", () => void renderSyncPage());
+  document.getElementById("sync-entry-btn")!.addEventListener("click", () => renderSyncPage());
   document.getElementById("export-entry-btn")!.addEventListener("click", () => renderExportDataPage());
   document.getElementById("privacy-entry-btn")!.addEventListener("click", () => renderPrivacyPage());
   document.getElementById("about-entry-btn")!.addEventListener("click", () => renderAboutPage());
 }
 
-async function ensureCardSyncController(): Promise<boolean> {
-  if (cardSyncController) {
-    startCardSyncHints();
-    return true;
-  }
-  await bootstrapCardSync();
-  return Boolean(cardSyncController);
-}
-
-async function renderSyncPage(onBack: () => void = renderSettingsPage): Promise<void> {
-  const view = { kind: "other" } as const;
-  currentView = view;
-  await ensureCardSyncController();
-  const status = cardSyncController?.status();
-  const statusText = status?.running
-    ? t("syncSyncing")
-    : status?.lastError
-      ? t("syncNeedsAttention")
-      : status?.connected
-        ? t("syncConnected")
-        : t("syncLocalOnly");
-  const reconnectRequired = await needsCardSyncReconnect(Boolean(status?.connected) || hasReconnectedSync());
-  if (currentView !== view) return;
+function renderSyncPage(onBack: () => void = renderSettingsPage): void {
+  currentView = { kind: "other" };
   stage.innerHTML = `
     <div class="top-bar top-bar-back">
       <button type="button" class="icon-btn" id="sync-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
@@ -1933,39 +2108,28 @@ async function renderSyncPage(onBack: () => void = renderSettingsPage): Promise<
     <div class="panel">
       <p class="settings-description">${esc(t("syncDescription"))}</p>
       <div class="settings-row settings-row-static">
-        <span>${esc(t("syncStatus"))}</span>
-        <span>${esc(statusText)}</span>
+        <span>${esc(t("syncStatus"))}</span><span id="sync-state-label" role="status"></span>
       </div>
-      ${status?.lastSyncedAt ? `<div class="settings-row settings-row-static"><span>${esc(t("syncLastSynced"))}</span><span>${esc(new Date(status.lastSyncedAt).toLocaleString())}</span></div>` : ""}
-      ${status?.lastError ? `<p class="settings-description sync-error">${esc(status.lastError)}</p>` : ""}
-      ${reconnectRequired ? `<p class="settings-description">${esc(t("syncReconnectRequired"))}</p>` : ""}
+      <div class="settings-row settings-row-static" id="sync-last-row" hidden>
+        <span>${esc(t("syncLastSynced"))}</span><span></span>
+      </div>
+      <p class="settings-description" id="sync-state-detail" hidden></p>
       <div class="btn-row">
-        <button type="button" class="btn btn-secondary" id="sync-disconnect-btn"${status?.connected ? "" : " disabled"}>${esc(t("syncDisconnect"))}</button>
-        <button type="button" class="btn btn-primary" id="sync-action-btn">${esc(status?.connected ? t("syncNow") : t("syncConnect"))}</button>
+        <button type="button" class="btn btn-secondary" id="sync-disconnect-btn">${esc(t("syncDisconnect"))}</button>
+        <button type="button" class="btn btn-primary" id="sync-action-btn"></button>
       </div>
     </div>
   `;
   document.getElementById("sync-back-btn")!.addEventListener("click", onBack);
-  document.getElementById("sync-action-btn")!.addEventListener("click", async () => {
-    try {
-      if (!await ensureCardSyncController()) await authorizeCardSync();
-      if (await ensureCardSyncController()) {
-        showToast(t("syncSyncing"));
-        await runCardSyncNow();
-        const result = cardSyncController?.status();
-        showToast(result?.connected ? t("syncConnected") : t("syncNeedsAttention"));
-      }
-    } catch (error) {
-      console.warn("[sync] Card authorization failed", error);
-      showToast(t("syncNeedsAttention"));
-    }
-    if (currentView === view) void renderSyncPage(onBack);
+  document.getElementById("sync-action-btn")!.addEventListener("click", () => {
+    const state = syncPresentation();
+    if (!state.actionEnabled) return;
+    if (state.action === "connect") void connectCardSyncFromUi();
+    else void startBackgroundCardSync();
   });
-  document.getElementById("sync-disconnect-btn")?.addEventListener("click", async () => {
-    await resetCardSyncAuthorization();
-    showToast(t("syncLocalOnly"));
-    if (currentView === view) void renderSyncPage(onBack);
-  });
+  document.getElementById("sync-disconnect-btn")!.addEventListener("click", () => void resetCardSyncAuthorization());
+  updateCardSyncUi();
+  if (!cardSyncController && !cardSyncIssue && !cardSyncBootstrapPromise) void startBackgroundCardSync();
 }
 
 function renderExportDataPage(onBack: () => void = renderSettingsPage): void {
@@ -2231,12 +2395,14 @@ export async function initApp(): Promise<void> {
   startCardSyncRecoveryListeners();
   const syncCallback = await handleCardSyncAuthCallback();
   if (syncCallback === "approved") {
+    recordCardSyncEnabled();
     await renderStack();
     startBackgroundCardSync();
     return;
   }
   if (syncCallback === "handled") {
     await renderStack();
+    void startBackgroundCardSync().then(offerSyncReconnect);
     return;
   }
   const fragment = location.hash.slice(1);
