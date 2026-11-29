@@ -1115,48 +1115,27 @@ body {
 }
 .add-card-tile {
   display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  aspect-ratio: 85.6 / 54;
-  margin-top: 20px;
-  border: 1.5px dashed var(--stage-line);
-  border-radius: 18px;
-  background: none;
-  color: rgba(241, 239, 232, 0.45);
-  font-size: 28px;
-  font-weight: 300;
-  line-height: 1;
-  cursor: pointer;
-}
-.add-card-tile:hover {
-  color: var(--accent-bright);
-  border-color: var(--accent);
-}
-.empty-card-placeholder {
-  display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   width: 100%;
   aspect-ratio: 85.6 / 54;
-  margin-top: 20px;
-  border: 1.5px dashed var(--stage-line);
+  border: 1.5px dashed var(--accent);
   border-radius: 18px;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0)),
     transparent;
-  color: rgba(241, 239, 232, 0.55);
+  color: var(--accent-bright);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
-.empty-card-plus {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--accent-bright);
+.add-card-tile > span {
   font-size: 34px;
   line-height: 1;
+}
+.add-card-tile:hover {
+  background-color: rgba(30, 143, 136, 0.12);
 }
 .stack-loading-placeholder {
   width: 100%;
@@ -1279,4 +1258,41 @@ dl.sheet {
 .error-panel p {
   color: rgba(241, 239, 232, 0.6);
   font-size: 14px;
+}
+
+body:has(.home-cards) {
+  min-height: 100dvh;
+}
+.stage:has(.home-cards) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.stack-header:has(+ .home-cards) {
+  margin-bottom: 14px;
+}
+.home-cards {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px 6px 8px;
+  margin-inline: -6px;
+}
+.home-actions {
+  flex: 0 0 auto;
+  margin-top: 10px;
+}
+.home-actions + .home-guidance {
+  flex: 0 0 auto;
+  margin: 14px 12px 0;
+}
+
+.home-actions .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

@@ -5,6 +5,7 @@
 - Switched sync to the MyField SDK; local cards and synced data are unchanged.
 - Existing sync users reconnect once on each device and are prompted to do so.
 - Added support for serving earlier versions at `/vVERSION/`.
+- Kept My Card actions visible below the stack and added Sync and Export shortcuts.
 
 ## 0.9.7 - 2026-08-07
 
