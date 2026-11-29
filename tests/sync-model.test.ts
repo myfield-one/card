@@ -8,6 +8,7 @@ import {
   hashCardAssetDataUrl,
   mergeCardRecord,
   mergeCardSyncIndexes,
+  missingRemoteCardAssetIds,
   parseCardSyncIndex,
 } from "../src/sync/model.ts";
 
@@ -170,4 +171,23 @@ test("hashCardAssetDataUrl is stable", async () => {
     await hashCardAssetDataUrl("data:image/jpeg;base64,AAAA"),
     await hashCardAssetDataUrl(" data:image/jpeg;base64,AAAA "),
   );
+});
+
+test("retries missing remote photos even when the card index already matches", () => {
+  const time = "2026-07-16T00:00:00.000Z";
+  const index = (entries: { id: string; assetIds: string[]; deleted?: true }[]) => ({
+    v: 1 as const, updatedAt: time,
+    entries: entries.map((entry) => ({
+      kind: "received" as const, objectId: `received:${entry.id}` as const, updatedAt: time, ...entry,
+    })),
+  });
+  const remote = index([
+    { id: "kept", assetIds: ["missing", "already-local", "attempted"] },
+    { id: "deleted", assetIds: ["removed"] },
+  ]);
+  const merged = index([
+    { id: "kept", assetIds: ["missing", "already-local", "attempted", "local-only"] },
+    { id: "deleted", assetIds: ["removed"], deleted: true },
+  ]);
+  assert.deepEqual(missingRemoteCardAssetIds(merged, remote, new Set(["already-local", "attempted"])), ["missing"]);
 });

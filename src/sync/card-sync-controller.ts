@@ -1,6 +1,7 @@
 import { normalizeCardData } from "../crypto";
 import {
   loadLocalAssetRecord,
+  loadLocalAssetIds,
   loadDeletedCardEntries,
   loadMine,
   loadReceived,
@@ -24,6 +25,7 @@ import {
   hashCardAssetDataUrl,
   mergeCardRecord,
   mergeCardSyncIndexes,
+  missingRemoteCardAssetIds,
   parseCardSyncIndex,
   type CardSyncAsset,
   type CardSyncIndex,
@@ -37,6 +39,7 @@ export type CardSyncStatus = {
   running: boolean;
   lastSyncedAt: string | null;
   lastError: string | null;
+  incomplete: boolean;
   warnings: string[];
 };
 
@@ -53,7 +56,7 @@ type SyncClient = Pick<BucketSyncClient, "pullCurrent" | "push" | "startStream" 
 
 const SYNC_HEADS_KEY = "mycard.sync.heads";
 const SYNC_INDEX_KEY = "mycard.sync.index";
-const DEFAULT_STATUS: CardSyncStatus = { connected: false, running: false, lastSyncedAt: null, lastError: null, warnings: [] };
+const DEFAULT_STATUS: CardSyncStatus = { connected: false, running: false, lastSyncedAt: null, lastError: null, incomplete: false, warnings: [] };
 const EMPTY_INDEX: CardSyncIndex = { v: 1, updatedAt: "1970-01-01T00:00:00.000Z", entries: [] };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -429,7 +432,7 @@ export function createCardSyncController(client: SyncClient) {
   }
 
   async function syncNow(): Promise<CardSyncResult> {
-    setStatus({ running: true, lastError: null, warnings: [] });
+    setStatus({ running: true, lastError: null, incomplete: false, warnings: [] });
     const warnings: string[] = [];
     let pulled = 0;
     let pushed = 0;
@@ -470,13 +473,32 @@ export function createCardSyncController(client: SyncClient) {
           }
         }
 
+        if (remoteIndex.entries.some((entry) => !entry.deleted && entry.assetIds?.length)) {
+          const localOrAttempted = new Set(await loadLocalAssetIds());
+          for (const entry of remoteEntries) {
+            for (const assetId of assetIdsForEntry(entry)) localOrAttempted.add(assetId);
+          }
+          for (const assetId of missingRemoteCardAssetIds(mergedIndex, remoteIndex, localOrAttempted)) {
+            const result = await pullRemoteAsset(assetId);
+            pulled += result.pulled;
+            changed = changed || result.changed;
+            if (!result.applied) {
+              skippedRemotePayloads = true;
+              warnings.push(`asset:${assetId} is listed in remote index but its payload is not available yet`);
+            }
+          }
+        }
+
         const finalIndex = mergeCardSyncIndexes(await buildLocalIndex(), mergedIndex);
         if (remote.found && cardSyncIndexesEqual(finalIndex, remote.payload)) {
           saveIndexRecord({
             index: finalIndex,
             headVersionId: checkpointHeadAfterRemoteApply(remote.versionId, previousIndexHeadVersionId, skippedRemotePayloads),
           });
-          const nextStatus = setStatus({ connected: true, running: false, lastError: null, lastSyncedAt: new Date().toISOString(), warnings });
+          const nextStatus = setStatus({
+            connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
+            lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
+          });
           return { status: nextStatus, changed, pulled, pushed, warnings };
         }
 
@@ -486,7 +508,10 @@ export function createCardSyncController(client: SyncClient) {
           if (skippedRemotePayloads) {
             saveIndexRecord({ index: finalIndex, headVersionId: previousIndexHeadVersionId });
           }
-          const nextStatus = setStatus({ connected: true, running: false, lastError: null, lastSyncedAt: new Date().toISOString(), warnings });
+          const nextStatus = setStatus({
+            connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
+            lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
+          });
           return { status: nextStatus, changed, pulled, pushed, warnings };
         }
       }

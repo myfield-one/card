@@ -1,4 +1,4 @@
-import { createInstance } from "@myfield/sdk";
+import { ClientError, createInstance } from "@myfield/sdk";
 import { BucketSyncClient } from "./bucket-sync-client";
 import { createCardSyncController } from "./card-sync-controller";
 import { importLegacyIdentity, needsSyncReconnect, readLegacyInstanceKey } from "./instance-auth";
@@ -47,10 +47,14 @@ export async function connectCardSync() {
   return createCardSyncController(new BucketSyncClient(remote, { bucketId, keyId, bucketKey }));
 }
 
-export function onCardSyncDisconnected(handler: () => void): () => void {
-  return instance.on("state", (state) => {
-    if (state === "disconnected") handler();
+export function onCardSyncDisconnected(handler: (error?: ClientError) => void): () => void {
+  return instance.on("state", (state, error) => {
+    if (state === "disconnected") handler(error);
   });
+}
+
+export function isCardSyncAuthorizationError(error: unknown): boolean {
+  return error instanceof ClientError && error.code === "NOT_AUTHORIZED";
 }
 
 export async function clearCardSyncAuthorization(): Promise<void> {

@@ -348,6 +348,15 @@ export async function loadCardAssetDataUrl(asset: CardAsset): Promise<string | u
   });
 }
 
+export async function loadLocalAssetIds(): Promise<string[]> {
+  const db = await openCardDb();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(ASSET_STORE, "readonly").objectStore(ASSET_STORE).getAllKeys();
+    request.onsuccess = () => resolve(request.result.filter((key): key is string => typeof key === "string"));
+    request.onerror = () => reject(request.error);
+  });
+}
+
 export async function loadLocalAssetRecord(id: string): Promise<LocalAssetRecord | undefined> {
   const db = await openCardDb();
   return new Promise<LocalAssetRecord | undefined>((resolve, reject) => {
@@ -513,12 +522,13 @@ export function markSyncReconnectDismissed(): void {
   localStorage.setItem(SYNC_RECONNECT_DISMISSED_KEY, "1");
 }
 
-export function hasReconnectedSync(): boolean {
-  return localStorage.getItem(SYNC_RECONNECTED_KEY) === "1";
+export function loadCardSyncIntent(): boolean | null {
+  const value = localStorage.getItem(SYNC_RECONNECTED_KEY);
+  return value === "1" ? true : value === "0" ? false : null;
 }
 
-export function markSyncReconnected(): void {
-  localStorage.setItem(SYNC_RECONNECTED_KEY, "1");
+export function storeCardSyncIntent(enabled: boolean): void {
+  localStorage.setItem(SYNC_RECONNECTED_KEY, enabled ? "1" : "0");
 }
 
 // Local business-card recognition (see recognizer.ts/ocr.ts) — off by

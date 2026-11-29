@@ -7,6 +7,7 @@
 - Added support for serving earlier versions at `/vVERSION/`.
 - Kept My Card actions visible below the stack and added Sync and Export shortcuts.
 - Unified linked and saved card details and added confirmation before deleting or removing cards.
+- Added consistent sync status and kept missing photos eligible for retry.
 
 ## 0.9.7 - 2026-08-07
 
