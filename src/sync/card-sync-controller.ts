@@ -1,4 +1,5 @@
-import { normalizeCardData } from "../crypto";
+import { ClientError } from "@myfield/sdk";
+import { normalizeCardData } from "../crypto.ts";
 import {
   loadLocalAssetRecord,
   loadLocalAssetIds,
@@ -13,7 +14,7 @@ import {
   type LocalAssetRecord,
   type MineCard,
   type ReceivedEntry,
-} from "../storage";
+} from "../storage.ts";
 import type { BucketSyncClient, PullResult, PushResult } from "./bucket-sync-client";
 import {
   CARD_SYNC_INDEX_OBJECT_ID,
@@ -32,7 +33,7 @@ import {
   type CardSyncIndexEntry,
   type CardSyncIndexRecord,
   type CardSyncObjectId,
-} from "./model";
+} from "./model.ts";
 
 export type CardSyncStatus = {
   connected: boolean;
@@ -412,7 +413,13 @@ export function createCardSyncController(client: SyncClient) {
 
   async function pullRemoteAsset(assetId: string): Promise<{ pulled: number; changed: boolean; applied: boolean; warning?: string }> {
     const objectId = assetObjectId(assetId);
-    const remote = await client.pullCurrent(objectId, parseSyncAsset);
+    let remote: PullResult<CardSyncAsset>;
+    try {
+      remote = await client.pullCurrent(objectId, parseSyncAsset);
+    } catch (error) {
+      if (!(error instanceof ClientError) || error.status !== 404) throw error;
+      return { pulled: 0, changed: false, applied: false };
+    }
     if (!remote.found) return { pulled: 0, changed: false, applied: false };
     const heads = loadHeads();
     heads[objectId] = remote.versionId;
@@ -482,6 +489,7 @@ export function createCardSyncController(client: SyncClient) {
             const result = await pullRemoteAsset(assetId);
             pulled += result.pulled;
             changed = changed || result.changed;
+            if (result.warning) warnings.push(result.warning);
             if (!result.applied) {
               skippedRemotePayloads = true;
               warnings.push(`asset:${assetId} is listed in remote index but its payload is not available yet`);
@@ -495,25 +503,19 @@ export function createCardSyncController(client: SyncClient) {
             index: finalIndex,
             headVersionId: checkpointHeadAfterRemoteApply(remote.versionId, previousIndexHeadVersionId, skippedRemotePayloads),
           });
-          const nextStatus = setStatus({
-            connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
-            lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
-          });
-          return { status: nextStatus, changed, pulled, pushed, warnings };
-        }
-
-        const publish = await pushIndex(finalIndex, remote.found ? remote.versionId : null);
-        if (publish.ok) {
+        } else {
+          const publish = await pushIndex(finalIndex, remote.found ? remote.versionId : null);
+          if (!publish.ok) continue;
           pushed += publish.pushed;
           if (skippedRemotePayloads) {
             saveIndexRecord({ index: finalIndex, headVersionId: previousIndexHeadVersionId });
           }
-          const nextStatus = setStatus({
-            connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
-            lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
-          });
-          return { status: nextStatus, changed, pulled, pushed, warnings };
         }
+        const nextStatus = setStatus({
+          connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
+          lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
+        });
+        return { status: nextStatus, changed, pulled, pushed, warnings };
       }
       throw new Error("index sync conflict did not converge");
     } catch (error) {

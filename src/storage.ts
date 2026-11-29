@@ -64,7 +64,7 @@ const AI_LANGUAGES_KEY = "mycard.aiLanguages";
 const AI_DOWNLOADED_LANGUAGES_KEY = "mycard.aiDownloadedLanguages";
 const ONBOARDING_SEEN_KEY = "mycard.onboardingSeen";
 const SYNC_RECONNECT_DISMISSED_KEY = "mycard.syncReconnectDismissed";
-const SYNC_RECONNECTED_KEY = "mycard.syncReconnected";
+export const SYNC_RECONNECTED_KEY = "mycard.syncReconnected";
 
 const CARD_DB_NAME = "mycard";
 const CARD_DB_VERSION = 4;
@@ -523,7 +523,10 @@ export function markSyncReconnectDismissed(): void {
 }
 
 export function loadCardSyncIntent(): boolean | null {
-  const value = localStorage.getItem(SYNC_RECONNECTED_KEY);
+  return parseCardSyncIntent(localStorage.getItem(SYNC_RECONNECTED_KEY));
+}
+
+export function parseCardSyncIntent(value: string | null): boolean | null {
   return value === "1" ? true : value === "0" ? false : null;
 }
 
