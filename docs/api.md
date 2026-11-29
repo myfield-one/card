@@ -9,10 +9,8 @@ entry point: `initApp` in `src/views.ts`.
 https://card.myfield.one/
 ```
 
-Renders the local My Card stack (`renderStack`), the home screen and target of
-the in-app "Make your own Card" link. Create card and Received cards sit
-below the stack, which scrolls separately when needed. The header includes a
-Received cards shortcut and a menu for Sync, Export and Settings.
+Renders the local "My Cards" stack (`renderStack`) — the home screen, and the
+target of the in-app "Make your own Card" link.
 
 ## Share link
 
