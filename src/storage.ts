@@ -128,18 +128,6 @@ function normalizeDeletedCardEntry(value: unknown): DeletedCardEntry | null {
   return { id, kind, updatedAt };
 }
 
-async function putDeletedCardEntry(entry: DeletedCardEntry): Promise<void> {
-  const normalized = normalizeDeletedCardEntry(entry);
-  if (!normalized) return;
-  const db = await openCardDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(DELETED_CARD_STORE, "readwrite");
-    tx.objectStore(DELETED_CARD_STORE).put({ ...normalized, key: deletedCardKey(normalized.kind, normalized.id) });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
 async function clearDeletedCardEntry(kind: DeletedCardEntry["kind"], id: string): Promise<void> {
   const db = await openCardDb();
   return new Promise((resolve, reject) => {
@@ -251,9 +239,16 @@ export async function upsertReceivedEntry(entry: ReceivedEntry): Promise<boolean
 }
 
 export async function deleteMineCard(id: string, deletedAt = new Date().toISOString()): Promise<void> {
-  const mine = await loadMine();
-  await saveMine(mine.filter((card) => card.id !== id));
-  await putDeletedCardEntry({ id, kind: "mine", updatedAt: deletedAt });
+  const entry = normalizeDeletedCardEntry({ id, kind: "mine", updatedAt: deletedAt });
+  if (!entry) return;
+  const db = await openCardDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction([MINE_STORE, DELETED_CARD_STORE], "readwrite");
+    tx.objectStore(MINE_STORE).delete(entry.id);
+    tx.objectStore(DELETED_CARD_STORE).put({ ...entry, key: deletedCardKey(entry.kind, entry.id) });
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
   if (loadActiveMineId() === id) clearActiveMineId();
 }
 
@@ -272,26 +267,25 @@ export async function deleteReceivedEntry(id: string, deletedAt = new Date().toI
   });
 }
 
-// Keyed by the sender's own card id (carried inside the encrypted payload —
-// see crypto.ts's CardData.id), not by content, so re-opening the same
-// link (or a re-share after the sender edited a field) updates the
-// existing entry in place instead of piling up duplicates. Two different
-// people who happen to share the same name/phone would still get separate
-// entries, since each has its own id.
-export async function findReceivedContactEntry(cardId: string | undefined): Promise<ReceivedEntry | null> {
-  if (!cardId) return null;
-  const list = await loadReceived();
-  return list.find((entry) => entry.data.id === cardId) || null;
-}
-
-export async function addReceived(data: CardData): Promise<void> {
+export async function addReceived(data: CardData): Promise<string | null> {
   const normalized = normalizeCardData(data);
-  if (!normalized) return;
-  const existing = await findReceivedContactEntry(normalized.id);
-  const id = existing ? existing.id : crypto.randomUUID();
-  const now = new Date().toISOString();
-  await putReceivedEntry({ id, receivedAt: existing?.receivedAt || now, updatedAt: now, data: normalized });
-  await clearDeletedCardEntry("received", id);
+  if (!normalized) return null;
+  const db = await openCardDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([RECEIVED_STORE, DELETED_CARD_STORE], "readwrite");
+    const received = tx.objectStore(RECEIVED_STORE);
+    const request = received.getAll();
+    let id: string;
+    request.onsuccess = () => {
+      const existing = request.result.map(normalizeReceivedEntry).find((entry) => entry?.data.id === normalized.id);
+      id = existing?.id ?? crypto.randomUUID();
+      const now = new Date().toISOString();
+      received.put({ id, receivedAt: existing?.receivedAt ?? now, updatedAt: now, data: normalized });
+      tx.objectStore(DELETED_CARD_STORE).delete(deletedCardKey("received", id));
+    };
+    tx.oncomplete = () => resolve(id);
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 // Returns the new entry's id so the caller can route straight into the

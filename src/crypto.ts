@@ -53,7 +53,7 @@ export interface CardAsset {
 // `id` is the owner's own Mine-record id, carried inside the encrypted
 // payload so a recipient can tell "the same card, re-shared" apart from
 // "a different card that happens to share a name" — see
-// storage.ts's findReceivedContactEntry. It's just a random UUID with no
+// storage.ts's addReceived. It's just a random UUID with no
 // semantic meaning beyond that.
 export interface CardData {
   v: 2;
