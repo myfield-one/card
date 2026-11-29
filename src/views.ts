@@ -523,7 +523,7 @@ export function renderDetail(data: MineCard): void {
         try {
           await deleteMineCard(data.id);
         } catch {
-          showToast(t("deleteMineCardFailed"));
+          showToast(t("removeCardFailed"));
           return;
         }
         scheduleCardSyncPush();
@@ -841,7 +841,7 @@ async function removeReceivedCard(id: string): Promise<void> {
   try {
     await deleteReceivedEntry(id);
   } catch {
-    showToast(t("removeReceivedCardFailed"));
+    showToast(t("removeCardFailed"));
     return;
   }
   invalidateReceivedPageSnapshot();

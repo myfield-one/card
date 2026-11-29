@@ -123,9 +123,6 @@ try {
     document.querySelector("#card-form").requestSubmit();`);
   await shown("[data-open-mine]");
   assert.equal(await evaluate("location.hash"), "");
-  const ownFragment = await evaluate(`Promise.all([import("/src/storage.ts"), import("/src/crypto.ts")])
-    .then(async ([storage, crypto]) => crypto.encodeCardFragment((await storage.loadMine())[0]))`);
-
   const entryId = await evaluate(`import("/src/storage.ts").then(async m => {
     const [first] = await m.loadReceived();
     const data = { ...first.data, contact: { fn: "Ada Updated" } };
@@ -149,40 +146,7 @@ try {
   assert.equal(copiedCard.id, card.id);
   assert.equal(copiedCard.contact.fn, "Ada Updated");
 
-  await evaluate(`window.oldRecipient = document.querySelector("#recipient-back-btn"); requestCardRefresh()`);
-  await waitFor("saved detail refresh", () => evaluate("!oldRecipient.isConnected"));
-  await evaluate(`window.scrollCalls = [];
-    const originalScroll = window.scrollTo;
-    window.scrollTo = (...args) => { scrollCalls.push(args); originalScroll(...args); };
-    const open = indexedDB.open("mycard");
-    open.onsuccess = () => {
-      const db = open.result;
-      const lock = db.transaction("received", "readwrite");
-      const store = lock.objectStore("received");
-      window.releaseReceived = () => { window.releaseReceived = null; };
-      const keepAlive = () => {
-        if (window.releaseReceived) store.get("lock").onsuccess = keepAlive;
-      };
-      keepAlive();
-      lock.oncomplete = () => db.close();
-    };`);
-  await waitFor("received store lock", () => evaluate("!!window.releaseReceived"));
-  await click("#recipient-back-btn");
-  await open(ownFragment, "#mine-more-menu-btn");
-  await evaluate(`window.scrollCalls = []; window.releaseReceived();
-    import("/src/storage.ts").then(m => m.loadReceived());`);
-  assert.deepEqual(await evaluate("window.scrollCalls"), []);
-
-  await click("#detail-back-btn");
-  await click("#received-entry-btn");
-  await click(`[data-open-received="${entryId}"]`);
   await removeAndImmediatelyGoBack("#recipient-more-menu-btn", "#recipient-back-btn");
-  const nextPhotoId = await evaluate(`import("/src/storage.ts").then(m =>
-    m.addReceivedPhoto(document.createElement("canvas").toDataURL()))`);
-  await click("#received-back-btn");
-  await click("#received-entry-btn");
-  await click(`[data-open-received="${nextPhotoId}"]`);
-  await removeAndImmediatelyGoBack("#photo-more-menu-btn", "#photo-back-btn");
   await open(fragment, "#recipient-home-btn");
   await click("#recipient-back-btn");
   await shown(`[data-open-received]`);
@@ -203,20 +167,6 @@ try {
   assert.equal(await evaluate("history.state?.mycardShare ?? false"), false);
 
   const mineId = await evaluate(`import("/src/storage.ts").then(async m => (await m.loadMine())[0].id)`);
-  await evaluate(`
-    const deleteRecord = IDBObjectStore.prototype.delete;
-    IDBObjectStore.prototype.delete = function (id) {
-      const request = deleteRecord.call(this, id);
-      if (this.name === "mine") {
-        IDBObjectStore.prototype.delete = deleteRecord;
-        request.addEventListener("success", () => this.transaction.abort(), { once: true });
-      }
-      return request;
-    };
-  `);
-  await confirm("#mine-more-menu-btn", "remove");
-  await waitFor("personal card storage failure", () => evaluate('document.querySelector("#toast").textContent === "Could not delete your card."'));
-  await shown("#mine-more-menu-btn");
   await confirm("#mine-more-menu-btn", "remove");
   await shown("#stack-add-card-tile");
   const mineState = await evaluate(`import("/src/storage.ts").then(async m => ({

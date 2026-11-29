@@ -10,14 +10,6 @@ npm test
 npm run build
 ```
 
-For the card detail browser smoke test, start the Vite dev server and run
-the following command from the Card checkout. Use the Chrome for Testing
-installation in the MyField workspace.
-
-```bash
-node tests/card-details.browser.mjs /path/to/myfield http://localhost:5173/
-```
-
 ## Code Layout
 
 - `src/crypto.ts` — `CardData` type, fragment encode/decode.
