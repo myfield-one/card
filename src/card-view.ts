@@ -134,7 +134,7 @@ export function applyCardFaceTheme(el: HTMLElement, theme: CardTheme, customColo
 
 // The 4th swatch is a single user-editable custom color slot — dashed
 // (matching this app's existing "tap to add" convention, see
-// .add-card-tile) when this card has no custom color set yet, filled with
+// the empty card placeholder) when this card has no custom color set yet, filled with
 // the picked color once it does.
 export function themePickerHtml(selected: CardTheme = "beige", customColor?: string): string {
   const builtinSwatches = cardThemes()

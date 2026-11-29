@@ -584,7 +584,7 @@ function stackHeaderHtml(): string {
     <div class="stack-header">
       <span class="stack-title">${esc(t("myCard"))}</span>
       <div class="stack-header-actions">
-        <button type="button" class="icon-btn" id="received-entry-btn" aria-label="${esc(t("receivedCards"))}"><span class="wallet-icon" aria-hidden="true"></span></button>
+        <button type="button" class="icon-btn" id="received-quick-btn" aria-label="${esc(t("receivedCards"))}"><span class="wallet-icon" aria-hidden="true"></span></button>
         <button type="button" class="icon-btn" id="more-menu-btn" aria-label="${esc(t("more"))}">&bull;&bull;&bull;</button>
       </div>
     </div>
@@ -592,7 +592,9 @@ function stackHeaderHtml(): string {
 }
 
 function wireStackHeader(): void {
-  document.getElementById("received-entry-btn")!.addEventListener("click", () => void renderReceivedPage());
+  const openReceived = () => void renderReceivedPage();
+  document.getElementById("received-quick-btn")!.addEventListener("click", openReceived);
+  document.getElementById("received-entry-btn")?.addEventListener("click", openReceived);
   document.getElementById("more-menu-btn")!.addEventListener("click", () => openMoreMenu());
 }
 
@@ -615,7 +617,10 @@ function homeInstallHintKey(): "homeInstallHint" | "homeInstallHintiOS" | "homeI
 // with its own "create your card" CTA fixes all three at once.
 export async function renderStack(): Promise<void> {
   const seq = ++stackRenderSeq;
+  const previousScroll = currentView.kind === "mine-stack"
+    ? document.querySelector(".home-cards")?.scrollTop : undefined;
   currentView = { kind: "mine-stack" };
+  closeMoreMenu();
   stage.innerHTML = `
     ${stackHeaderHtml()}
     <div class="stack-loading-placeholder" aria-hidden="true"></div>
@@ -652,22 +657,25 @@ export async function renderStack(): Promise<void> {
 
         return `
           <div class="stack-list">${cardsHtml}</div>
-          <button type="button" class="add-card-tile" id="stack-new-card-btn" aria-label="${esc(t("newCard"))}">+</button>
         `;
       })()
     : `
-        <button type="button" class="empty-card-placeholder" id="stack-new-card-placeholder">
+        <button type="button" class="empty-card-placeholder" id="stack-new-card-placeholder" aria-label="${esc(t("newCard"))}">
           <span class="empty-card-plus" aria-hidden="true">+</span>
-          <span>${esc(t("newCard"))}</span>
         </button>
-        <button type="button" class="btn btn-primary btn-block" id="stack-new-card-btn">${esc(t("createYourCard"))}</button>
       `;
 
   stage.innerHTML = `
     ${stackHeaderHtml()}
-    ${bodyHtml}
+    <div class="home-cards" role="region" aria-label="${esc(t("myCard"))}" tabindex="0">${bodyHtml}</div>
+    <div class="btn-row home-actions">
+      <button type="button" class="btn ${mine.length ? "btn-secondary" : "btn-primary"}" id="stack-new-card-btn">${esc(t("newCard"))}</button>
+      <button type="button" class="btn btn-secondary" id="received-entry-btn">${esc(t("receivedCards"))}</button>
+    </div>
     ${homeHintHtml}
   `;
+  const cardRegion = stage.querySelector<HTMLElement>(".home-cards")!;
+  cardRegion.scrollTop = previousScroll ?? cardRegion.scrollHeight;
   stage.querySelectorAll<HTMLButtonElement>("[data-open-mine]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const card = mine.find((c) => c.id === btn.getAttribute("data-open-mine"));
@@ -676,7 +684,7 @@ export async function renderStack(): Promise<void> {
   });
   document.getElementById("stack-new-card-btn")!.addEventListener("click", () => void renderEditor(null));
   document.getElementById("stack-new-card-placeholder")?.addEventListener("click", () => void renderEditor(null));
-  document.getElementById("home-sync-tip-btn")?.addEventListener("click", () => void renderSyncPage());
+  document.getElementById("home-sync-tip-btn")?.addEventListener("click", () => void renderSyncPage(renderStack));
   wireStackHeader();
 
   if (!hasSeenOnboarding() && !onboardingDismissedThisPageLoad) showOnboarding();
@@ -948,9 +956,19 @@ function openMoreMenu(): void {
   menu.id = "more-dropdown";
   menu.setAttribute("role", "menu");
   menu.innerHTML = `
+    <button type="button" role="menuitem" id="menu-sync-btn">${esc(t("syncSettings"))}</button>
+    <button type="button" role="menuitem" id="menu-export-btn">${esc(t("exportData"))}</button>
     <button type="button" role="menuitem" id="menu-settings-btn">${esc(t("settings"))}</button>
   `;
   anchor.appendChild(menu);
+  menu.querySelector("#menu-sync-btn")!.addEventListener("click", () => {
+    closeMoreMenu();
+    void renderSyncPage(renderStack);
+  });
+  menu.querySelector("#menu-export-btn")!.addEventListener("click", () => {
+    closeMoreMenu();
+    renderExportDataPage(renderStack);
+  });
   menu.querySelector("#menu-settings-btn")!.addEventListener("click", () => {
     closeMoreMenu();
     renderSettingsPage();
@@ -1839,8 +1857,9 @@ async function ensureCardSyncController(): Promise<boolean> {
   return Boolean(cardSyncController);
 }
 
-async function renderSyncPage(): Promise<void> {
-  currentView = { kind: "other" };
+async function renderSyncPage(onBack: () => void = renderSettingsPage): Promise<void> {
+  const view = { kind: "other" } as const;
+  currentView = view;
   await ensureCardSyncController();
   const status = cardSyncController?.status();
   const statusText = status?.running
@@ -1851,6 +1870,7 @@ async function renderSyncPage(): Promise<void> {
         ? t("syncConnected")
         : t("syncLocalOnly");
   const reconnectRequired = await needsCardSyncReconnect(Boolean(status?.connected) || hasReconnectedSync());
+  if (currentView !== view) return;
   stage.innerHTML = `
     <div class="top-bar top-bar-back">
       <button type="button" class="icon-btn" id="sync-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
@@ -1871,7 +1891,7 @@ async function renderSyncPage(): Promise<void> {
       </div>
     </div>
   `;
-  document.getElementById("sync-back-btn")!.addEventListener("click", () => renderSettingsPage());
+  document.getElementById("sync-back-btn")!.addEventListener("click", onBack);
   document.getElementById("sync-action-btn")!.addEventListener("click", async () => {
     try {
       if (!await ensureCardSyncController()) await authorizeCardSync();
@@ -1885,16 +1905,16 @@ async function renderSyncPage(): Promise<void> {
       console.warn("[sync] Card authorization failed", error);
       showToast(t("syncNeedsAttention"));
     }
-    void renderSyncPage();
+    if (currentView === view) void renderSyncPage(onBack);
   });
   document.getElementById("sync-disconnect-btn")?.addEventListener("click", async () => {
     await resetCardSyncAuthorization();
     showToast(t("syncLocalOnly"));
-    void renderSyncPage();
+    if (currentView === view) void renderSyncPage(onBack);
   });
 }
 
-function renderExportDataPage(): void {
+function renderExportDataPage(onBack: () => void = renderSettingsPage): void {
   currentView = { kind: "other" };
   stage.innerHTML = `
     <div class="top-bar top-bar-back">
@@ -1916,7 +1936,7 @@ function renderExportDataPage(): void {
       </button>
     </div>
   `;
-  document.getElementById("export-back-btn")!.addEventListener("click", () => renderSettingsPage());
+  document.getElementById("export-back-btn")!.addEventListener("click", onBack);
   document.getElementById("export-my-cards-btn")!.addEventListener("click", async () => {
     try {
       const payload = myCardsVCard(await loadMine());

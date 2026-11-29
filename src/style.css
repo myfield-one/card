@@ -445,7 +445,7 @@ body {
   background: #0f1f1b;
 }
 /* The 4th, user-editable slot before a color's been picked for this card —
-   same dashed "tap to add" language as .add-card-tile elsewhere. */
+   same dashed "tap to add" language as the empty card placeholder. */
 .theme-swatch-color-empty {
   display: flex;
   align-items: center;
@@ -1113,26 +1113,6 @@ body {
 .stack-list.grid-layout .stack-item + .stack-item {
   margin-top: 0;
 }
-.add-card-tile {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  aspect-ratio: 85.6 / 54;
-  margin-top: 20px;
-  border: 1.5px dashed var(--stage-line);
-  border-radius: 18px;
-  background: none;
-  color: rgba(241, 239, 232, 0.45);
-  font-size: 28px;
-  font-weight: 300;
-  line-height: 1;
-  cursor: pointer;
-}
-.add-card-tile:hover {
-  color: var(--accent-bright);
-  border-color: var(--accent);
-}
 .empty-card-placeholder {
   display: flex;
   flex-direction: column;
@@ -1279,4 +1259,52 @@ dl.sheet {
 .error-panel p {
   color: rgba(241, 239, 232, 0.6);
   font-size: 14px;
+}
+
+body:has(.home-cards) {
+  min-height: 100dvh;
+}
+.stage:has(.home-cards) {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+.stack-header:has(+ .home-cards) {
+  margin-bottom: 14px;
+}
+.home-cards {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 4px 6px 8px;
+  margin-inline: -6px;
+}
+.home-actions {
+  flex: 0 0 auto;
+  margin-top: 10px;
+}
+.home-actions + .home-guidance {
+  flex: 0 0 auto;
+  margin: 14px 12px 0;
+}
+
+.home-cards .empty-card-placeholder {
+  margin-top: 0;
+  border-color: var(--accent);
+}
+.home-cards .empty-card-placeholder .empty-card-plus {
+  margin-bottom: 0;
+}
+.home-cards .empty-card-placeholder:hover {
+  background-color: rgba(30, 143, 136, 0.12);
+}
+
+.home-actions .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
