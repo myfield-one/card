@@ -55,6 +55,7 @@ export type StringKey =
   | "removeReceivedCard"
   | "removeReceivedCardConfirm"
   | "removeReceivedCardFailed"
+  | "deleteMineCardFailed"
   | "more"
   | "newCard"
   | "inAppBrowserWarning"
@@ -197,6 +198,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Remove from received cards",
     removeReceivedCardConfirm: "Remove this card from Received cards? Opening its share link again will save it again.",
     removeReceivedCardFailed: "Could not remove the card.",
+    deleteMineCardFailed: "Could not delete your card.",
     more: "More",
     newCard: "Create card",
     inAppBrowserWarning:
@@ -336,6 +338,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "从名片夹移除",
     removeReceivedCardConfirm: "从名片夹移除这张名片？再次打开分享链接时，这张名片会重新收录。",
     removeReceivedCardFailed: "无法移除这张名片。",
+    deleteMineCardFailed: "无法删除你的名片。",
     more: "更多",
     newCard: "创建名片",
     inAppBrowserWarning: "当前页面在某个 App 的内置浏览器中打开，通常无法保存联系人。请在手机自带浏览器（Safari / Chrome）中打开此链接以保存。",
@@ -474,6 +477,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "從名片夾移除",
     removeReceivedCardConfirm: "從名片夾移除這張名片？再次打開分享連結時，這張名片會重新收錄。",
     removeReceivedCardFailed: "無法移除這張名片。",
+    deleteMineCardFailed: "無法刪除你的名片。",
     more: "更多",
     newCard: "建立名片",
     inAppBrowserWarning: "目前頁面在某個 App 的內建瀏覽器中開啟，通常無法儲存聯絡人。請在手機原生瀏覽器（Safari / Chrome）開啟此連結以儲存。",
@@ -612,6 +616,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Quitar de las tarjetas recibidas",
     removeReceivedCardConfirm: "¿Quitar esta tarjeta de las recibidas? Si vuelves a abrir el enlace, se guardará de nuevo.",
     removeReceivedCardFailed: "No se pudo quitar la tarjeta.",
+    deleteMineCardFailed: "No se pudo eliminar tu tarjeta.",
     more: "Más",
     newCard: "Crear tarjeta",
     inAppBrowserWarning:
@@ -751,6 +756,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Retirer des cartes reçues",
     removeReceivedCardConfirm: "Retirer cette carte des cartes reçues ? Ouvrir de nouveau le lien la réenregistrera.",
     removeReceivedCardFailed: "Impossible de retirer la carte.",
+    deleteMineCardFailed: "Impossible de supprimer votre carte.",
     more: "Plus",
     newCard: "Créer une carte",
     inAppBrowserWarning:
@@ -890,6 +896,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Aus empfangenen Karten entfernen",
     removeReceivedCardConfirm: "Diese Karte aus den empfangenen Karten entfernen? Beim erneuten Öffnen des Links wird sie wieder gespeichert.",
     removeReceivedCardFailed: "Die Karte konnte nicht entfernt werden.",
+    deleteMineCardFailed: "Deine Karte konnte nicht gelöscht werden.",
     more: "Mehr",
     newCard: "Karte erstellen",
     inAppBrowserWarning:
@@ -1029,6 +1036,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "受け取った名刺から削除",
     removeReceivedCardConfirm: "受け取った名刺からこの名刺を削除しますか？共有リンクを再度開くと、また保存されます。",
     removeReceivedCardFailed: "名刺を削除できませんでした。",
+    deleteMineCardFailed: "自分の名刺を削除できませんでした。",
     more: "その他",
     newCard: "名刺を作成",
     inAppBrowserWarning:
@@ -1168,6 +1176,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "받은 명함에서 제거",
     removeReceivedCardConfirm: "받은 명함에서 이 명함을 제거할까요? 공유 링크를 다시 열면 다시 저장됩니다.",
     removeReceivedCardFailed: "명함을 제거할 수 없습니다.",
+    deleteMineCardFailed: "내 명함을 삭제할 수 없습니다.",
     more: "더 보기",
     newCard: "명함 만들기",
     inAppBrowserWarning:
@@ -1307,6 +1316,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Remover dos cartões recebidos",
     removeReceivedCardConfirm: "Remover este cartão dos recebidos? Ao abrir o link novamente, o cartão será salvo de novo.",
     removeReceivedCardFailed: "Não foi possível remover o cartão.",
+    deleteMineCardFailed: "Não foi possível excluir seu cartão.",
     more: "Mais",
     newCard: "Criar cartão",
     inAppBrowserWarning:
@@ -1446,6 +1456,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Alih keluar daripada kad diterima",
     removeReceivedCardConfirm: "Alih keluar kad ini daripada kad diterima? Membuka pautannya semula akan menyimpan kad ini semula.",
     removeReceivedCardFailed: "Kad tidak dapat dialih keluar.",
+    deleteMineCardFailed: "Kad anda tidak dapat dipadamkan.",
     more: "Lagi",
     newCard: "Buat kad",
     inAppBrowserWarning: "Halaman ini dibuka dalam pelayar terbina dalam aplikasi. Buka pautan ini dalam Safari atau Chrome untuk menyimpan kenalan.",
@@ -1583,6 +1594,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "பெற்ற கார்டுகளிலிருந்து அகற்று",
     removeReceivedCardConfirm: "பெற்ற கார்டுகளிலிருந்து இதை அகற்றவா? பகிர்வு இணைப்பை மீண்டும் திறந்தால் இது மீண்டும் சேமிக்கப்படும்.",
     removeReceivedCardFailed: "கார்டை அகற்ற முடியவில்லை.",
+    deleteMineCardFailed: "உங்கள் அட்டையை நீக்க முடியவில்லை.",
     more: "மேலும்",
     newCard: "கார்டை உருவாக்கு",
     inAppBrowserWarning: "இந்த பக்கம் பயன்பாட்டின் உள்ளமைந்த உலாவியில் திறந்துள்ளது. தொடர்பைச் சேமிக்க Safari அல்லது Chrome-ல் திறக்கவும்.",
@@ -1720,6 +1732,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "นำออกจากการ์ดที่ได้รับ",
     removeReceivedCardConfirm: "นำการ์ดนี้ออกจากการ์ดที่ได้รับหรือไม่ หากเปิดลิงก์แชร์อีกครั้ง ระบบจะบันทึกการ์ดนี้อีกครั้ง",
     removeReceivedCardFailed: "ไม่สามารถนำการ์ดออกได้",
+    deleteMineCardFailed: "ไม่สามารถลบนามบัตรของคุณได้",
     more: "เพิ่มเติม",
     newCard: "สร้างการ์ด",
     inAppBrowserWarning: "หน้านี้เปิดอยู่ในเบราว์เซอร์ของแอป โปรดเปิดใน Safari หรือ Chrome เพื่อบันทึกรายชื่อ",
@@ -1857,6 +1870,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Xóa khỏi danh thiếp đã nhận",
     removeReceivedCardConfirm: "Xóa danh thiếp này khỏi danh sách đã nhận? Mở lại liên kết chia sẻ sẽ lưu lại danh thiếp.",
     removeReceivedCardFailed: "Không thể xóa danh thiếp.",
+    deleteMineCardFailed: "Không thể xóa danh thiếp của bạn.",
     more: "Thêm",
     newCard: "Tạo danh thiếp",
     inAppBrowserWarning: "Trang này đang mở trong trình duyệt tích hợp của ứng dụng. Hãy mở trong Safari hoặc Chrome để lưu liên hệ.",
@@ -1994,6 +2008,7 @@ export const STRINGS: Record<LocaleCode, Partial<Record<StringKey, string>>> & {
     removeReceivedCard: "Hapus dari kartu yang diterima",
     removeReceivedCardConfirm: "Hapus kartu ini dari daftar kartu yang diterima? Membuka kembali tautan berbagi akan menyimpannya lagi.",
     removeReceivedCardFailed: "Kartu tidak dapat dihapus.",
+    deleteMineCardFailed: "Kartu Anda tidak dapat dihapus.",
     more: "Lainnya",
     newCard: "Buat kartu",
     inAppBrowserWarning: "Halaman ini terbuka di browser bawaan aplikasi. Buka tautan ini di Safari atau Chrome untuk menyimpan kontak.",

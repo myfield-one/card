@@ -75,7 +75,7 @@ const APP_VERSION = __APP_VERSION__;
 type CurrentView =
   | { kind: "mine-stack" }
   | { kind: "mine-detail"; id: string }
-  | { kind: "received-list" }
+  | { kind: "received-list"; scrollY?: number }
   | { kind: "received-detail"; id: string; onBack: () => void }
   | { kind: "photo-detail"; id: string }
   | { kind: "editing" }
@@ -520,7 +520,12 @@ export function renderDetail(data: MineCard): void {
     const button = document.getElementById("mine-more-menu-btn")!;
     button.addEventListener("click", () => {
       openCardMoreMenu(button, data, "mine", async () => {
-        await deleteMineCard(data.id);
+        try {
+          await deleteMineCard(data.id);
+        } catch {
+          showToast(t("deleteMineCardFailed"));
+          return;
+        }
         scheduleCardSyncPush();
         showToast(t("deleted"));
         if (currentView.kind === "mine-detail" && currentView.id === data.id) goToStackRoot();
@@ -831,6 +836,25 @@ function goToReceivedRoot(): void {
   void renderReceivedPage();
 }
 
+async function removeReceivedCard(id: string): Promise<void> {
+  invalidateReceivedPageSnapshot();
+  try {
+    await deleteReceivedEntry(id);
+  } catch {
+    showToast(t("removeReceivedCardFailed"));
+    return;
+  }
+  invalidateReceivedPageSnapshot();
+  scheduleCardSyncPush();
+  showToast(t("deleted"));
+  const view = currentView;
+  if (view.kind === "received-list") {
+    void renderReceivedPage(view.scrollY ?? window.scrollY);
+  } else if ((view.kind === "received-detail" || view.kind === "photo-detail") && view.id === id) {
+    goToReceivedRoot();
+  }
+}
+
 async function renderRecipient(data: CardData, entryId: string, onBack = goToReceivedRoot): Promise<void> {
   const view = { kind: "received-detail", id: entryId, onBack } as const;
   currentView = view;
@@ -886,13 +910,7 @@ async function renderRecipient(data: CardData, entryId: string, onBack = goToRec
   });
   const moreButton = document.getElementById("recipient-more-menu-btn")!;
   moreButton.addEventListener("click", () => {
-    openCardMoreMenu(moreButton, data, "received", async () => {
-      await deleteReceivedEntry(entryId);
-      invalidateReceivedPageSnapshot();
-      scheduleCardSyncPush();
-      showToast(t("deleted"));
-      if (currentView.kind === "received-detail" && currentView.id === entryId) goToReceivedRoot();
-    });
+    openCardMoreMenu(moreButton, data, "received", () => removeReceivedCard(entryId));
   });
   document.getElementById("copy-link-btn")?.addEventListener("click", async () => {
     try {
@@ -1038,12 +1056,7 @@ function openCardMoreMenu(
       cancel: t("cancel"),
       confirm: t(kind === "mine" ? "deleteAction" : "removeAction"),
     });
-    if (!confirmed) return;
-    try {
-      await onRemove();
-    } catch {
-      showToast(t("removeReceivedCardFailed"));
-    }
+    if (confirmed) await onRemove();
   });
 }
 
@@ -1125,8 +1138,8 @@ function restoreOrRenderReceivedPage(): void {
    card in front) or a flat 2-column grid — a plain device-local display
    preference. ============ */
 
-export async function renderReceivedPage(): Promise<void> {
-  const view = { kind: "received-list" } as const;
+export async function renderReceivedPage(scrollY?: number): Promise<void> {
+  const view: Extract<CurrentView, { kind: "received-list" }> = { kind: "received-list", scrollY };
   currentView = view;
   closeMoreMenu();
   invalidateReceivedPageSnapshot();
@@ -1195,11 +1208,15 @@ export async function renderReceivedPage(): Promise<void> {
       if (cardPhotoAsset(entry.data)) void renderPhotoDetail(entry);
       else void renderRecipient(entry.data, entry.id, () => {
         if (!restoreReceivedPageSnapshot()) {
-          void renderReceivedPage().then(() => window.scrollTo(0, scrollY));
+          void renderReceivedPage(scrollY);
         }
       });
     });
   });
+  if (scrollY !== undefined) {
+    window.scrollTo(0, scrollY);
+    view.scrollY = undefined;
+  }
   void hydrateReceivedPhotoFaces(received);
   void ensureReceivedPhotoPreviews(received);
 }
@@ -1266,12 +1283,15 @@ async function refreshCurrentViewAfterSync(): Promise<void> {
   if (view.kind === "mine-detail") {
     const card = (await loadMine()).find((item) => item.id === view.id);
     if (currentView !== view) return;
+    if (history.state?.mycardShare) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
     if (card) renderDetail(card);
     else await renderStack();
     return;
   }
   if (view.kind === "received-list") {
-    await renderReceivedPage();
+    await renderReceivedPage(view.scrollY ?? window.scrollY);
     return;
   }
   if (view.kind === "received-detail" || view.kind === "photo-detail") {
@@ -1713,13 +1733,7 @@ async function renderPhotoDetail(entry: ReceivedEntry, autoScan = false): Promis
   document.getElementById("photo-back-btn")!.addEventListener("click", restoreOrRenderReceivedPage);
   const photoMoreButton = document.getElementById("photo-more-menu-btn")!;
   photoMoreButton.addEventListener("click", () => {
-    openCardMoreMenu(photoMoreButton, entry.data, "photo", async () => {
-      await deleteReceivedEntry(entry.id);
-      invalidateReceivedPageSnapshot();
-      scheduleCardSyncPush();
-      showToast(t("deleted"));
-      if (currentView.kind === "photo-detail" && currentView.id === entry.id) goToReceivedRoot();
-    });
+    openCardMoreMenu(photoMoreButton, entry.data, "photo", () => removeReceivedCard(entry.id));
   });
 
   if (hasRecognizedContact) {

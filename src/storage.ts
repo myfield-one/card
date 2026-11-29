@@ -253,17 +253,22 @@ export async function deleteMineCard(id: string, deletedAt = new Date().toISOStr
 }
 
 export async function deleteReceivedEntry(id: string, deletedAt = new Date().toISOString()): Promise<void> {
-  const entry = (await loadReceived()).find((item) => item.id === id);
-  const assetIds = entry?.data.assets?.map((asset) => asset.sourceRef?.id).filter((assetId): assetId is string => Boolean(assetId)) || [];
   const db = await openCardDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([RECEIVED_STORE, ASSET_STORE, DELETED_CARD_STORE], "readwrite");
-    tx.objectStore(RECEIVED_STORE).delete(id);
-    const assetStore = tx.objectStore(ASSET_STORE);
-    for (const assetId of assetIds) assetStore.delete(assetId);
-    tx.objectStore(DELETED_CARD_STORE).put({ key: deletedCardKey("received", id), id, kind: "received", updatedAt: deletedAt });
+    const received = tx.objectStore(RECEIVED_STORE);
+    const request = received.get(id);
+    request.onsuccess = () => {
+      const entry = normalizeReceivedEntry(request.result);
+      const assets = tx.objectStore(ASSET_STORE);
+      for (const asset of entry?.data.assets ?? []) {
+        if (asset.sourceRef) assets.delete(asset.sourceRef.id);
+      }
+      received.delete(id);
+      tx.objectStore(DELETED_CARD_STORE).put({ key: deletedCardKey("received", id), id, kind: "received", updatedAt: deletedAt });
+    };
     tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
