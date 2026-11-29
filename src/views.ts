@@ -1,6 +1,6 @@
 import { decodeCardFragment, encodeCardFragment, normalizePhotoTransform, type CardData, type CardTheme, type ContactValueType, type PhotoTransform } from "./crypto";
 import { buildVCard } from "./vcard";
-import { esc, isHexColor, showToast, stage, formatReceivedAt } from "./dom";
+import { confirmRemoval, esc, isHexColor, showToast, stage, formatReceivedAt } from "./dom";
 import { t } from "./i18n";
 import { shareBackHtml, shareActionsHtml, wireShareActions, wireShareBack } from "./share-view";
 import {
@@ -26,11 +26,9 @@ import {
   saveMine,
   loadActiveMineId,
   storeActiveMineId,
-  clearActiveMineId,
   loadReceived,
   deleteMineCard,
   deleteReceivedEntry,
-  findReceivedContactEntry,
   addReceived,
   addReceivedPhoto,
   loadCardAssetDataUrl,
@@ -77,8 +75,8 @@ const APP_VERSION = __APP_VERSION__;
 type CurrentView =
   | { kind: "mine-stack" }
   | { kind: "mine-detail"; id: string }
-  | { kind: "received-list" }
-  | { kind: "received-detail"; id: string }
+  | { kind: "received-list"; scrollY?: number }
+  | { kind: "received-detail"; id: string; onBack: () => void }
   | { kind: "photo-detail"; id: string }
   | { kind: "editing" }
   | { kind: "other" };
@@ -160,12 +158,11 @@ function positionOptionalFieldMenu(menu: HTMLElement, anchor: HTMLElement): void
   menu.style.top = `${top}px`;
 }
 
-export async function renderEditor(existing: MineCard | null): Promise<void> {
+export async function renderEditor(existing: MineCard | null, returnToRecipient?: () => void): Promise<void> {
   currentView = { kind: "editing" };
+  closeMoreMenu();
   const isNew = !existing;
   const data = existing || blankCardDraft();
-  const mineForDeleteState = await loadMine();
-  const canDelete = !isNew && mineForDeleteState.length > 1;
 
   stage.innerHTML = `
     <div class="top-bar top-bar-split">
@@ -235,7 +232,6 @@ export async function renderEditor(existing: MineCard | null): Promise<void> {
         ${data.contact.note ? optionalContactFieldHtml("note", data.contact.note) : ""}
       </div>
       ${addFieldMenuHtml(data.contact)}
-      ${canDelete ? `<button type="button" class="form-delete-btn" id="delete-card-btn">${esc(t("deleteThisCard"))}</button>` : ""}
     </form>
   `;
 
@@ -326,12 +322,14 @@ export async function renderEditor(existing: MineCard | null): Promise<void> {
   });
 
   document.getElementById("editor-back-btn")!.addEventListener("click", () => {
-    if (isNew) void renderStack();
+    if (returnToRecipient) returnToRecipient();
+    else if (isNew) void renderStack();
     else renderDetail(existing!);
   });
 
   cancelBtn.addEventListener("click", () => {
-    if (isNew) void renderStack();
+    if (returnToRecipient) returnToRecipient();
+    else if (isNew) void renderStack();
     else renderDetail(existing!);
   });
 
@@ -437,30 +435,24 @@ export async function renderEditor(existing: MineCard | null): Promise<void> {
     await saveMine(mine);
     storeActiveMineId(saved.id);
     scheduleCardSyncPush();
-    renderDetail(saved);
+    if (returnToRecipient) goToStackRoot();
+    else renderDetail(saved);
   });
-
-  if (canDelete) {
-    document.getElementById("delete-card-btn")!.addEventListener("click", async () => {
-      await deleteMineCard(existing!.id);
-      clearActiveMineId();
-      scheduleCardSyncPush();
-      void renderStack();
-    });
-  }
 }
 
 /* ============ detail (a single Mine card, full view) ============ */
 
 export function renderDetail(data: MineCard): void {
-  currentView = { kind: "mine-detail", id: data.id };
+  const view = { kind: "mine-detail", id: data.id } as const;
+  currentView = view;
+  closeMoreMenu();
   storeActiveMineId(data.id);
   stage.innerHTML = `
     <div class="top-bar top-bar-back top-bar-split">
       <div class="top-bar-left">
         <button type="button" class="icon-btn" id="detail-back-btn" aria-label="${esc(t("backToYourCards"))}">&lsaquo;</button>
       </div>
-      <div class="top-bar-actions" id="detail-top-actions"></div>
+      <div class="top-bar-actions" id="detail-top-actions">${moreButtonHtml("mine-more-menu-btn")}</div>
     </div>
     <div class="card-flip" id="card-flip">${cardFaceHtml(data)}</div>
     <div class="btn-row" id="detail-actions">
@@ -495,23 +487,10 @@ export function renderDetail(data: MineCard): void {
     }, 150);
   };
 
-  const getShareUrl = async (): Promise<string> => {
-    if (shareUrl) return shareUrl;
-    const fragment = await encodeCardFragment(data);
-    shareUrl = `${location.origin}${location.pathname}#${fragment}`;
-    return shareUrl;
-  };
-
   const showFront = (): void => {
     flipTo(cardFaceHtml(data));
     infoEl.innerHTML = contactSheetHtml(data);
     footerEl.textContent = t("onlyYouCanEditOrShare");
-  };
-
-  const showBack = async (): Promise<string> => {
-    const url = await getShareUrl();
-    flipTo(shareBackHtml(url, data.profile?.theme || "beige", data.profile?.customColor, data.contact.fn), () => wireShareBack(flip));
-    return url;
   };
 
   const showShareDetails = (url: string): void => {
@@ -524,6 +503,24 @@ export function renderDetail(data: MineCard): void {
     });
   };
 
+  const wireMineMoreMenu = (): void => {
+    const button = document.getElementById("mine-more-menu-btn")!;
+    button.addEventListener("click", () => {
+      openCardMoreMenu(button, data, "mine", async () => {
+        try {
+          await deleteMineCard(data.id);
+        } catch {
+          showToast(t("removeCardFailed"));
+          return;
+        }
+        scheduleCardSyncPush();
+        showToast(t("deleted"));
+        if (currentView.kind === "mine-detail" && currentView.id === data.id) goToStackRoot();
+      });
+    });
+  };
+  wireMineMoreMenu();
+
   const exitShare = (): void => {
     // Always replaceState (never history.back()) — this app has no
     // general in-app back-stack, and main.ts's hashchange listener
@@ -533,13 +530,18 @@ export function renderDetail(data: MineCard): void {
     history.replaceState(null, "", location.pathname);
     showFront();
     actionsRow.hidden = false;
-    topActionsEl.innerHTML = "";
+    topActionsEl.innerHTML = moreButtonHtml("mine-more-menu-btn");
+    wireMineMoreMenu();
     sharing = false;
   };
 
   const enterShare = async (): Promise<void> => {
     if (sharing) return;
-    const url = await showBack();
+    const url = shareUrl ?? `${location.origin}${location.pathname}#${await encodeCardFragment(data)}`;
+    if (currentView !== view || sharing) return;
+    shareUrl = url;
+    closeMoreMenu();
+    flipTo(shareBackHtml(url, data.profile?.theme || "beige", data.profile?.customColor, data.contact.fn), () => wireShareBack(flip));
     // Visible address bar = the share link, so the browser's own native
     // share/forward affordance (offered below as a fallback) actually
     // shares the right thing. pushState, not a real navigation, so it
@@ -585,7 +587,7 @@ function stackHeaderHtml(): string {
       <span class="stack-title">${esc(t("myCard"))}</span>
       <div class="stack-header-actions">
         <button type="button" class="icon-btn" id="received-quick-btn" aria-label="${esc(t("receivedCards"))}"><span class="wallet-icon" aria-hidden="true"></span></button>
-        <button type="button" class="icon-btn" id="more-menu-btn" aria-label="${esc(t("more"))}">&bull;&bull;&bull;</button>
+        ${moreButtonHtml("more-menu-btn")}
       </div>
     </div>
   `;
@@ -767,7 +769,7 @@ function vcardFile(data: CardData): File {
 }
 
 function canOpenVCardWithApps(data: CardData): boolean {
-  if (!navigator.canShare) return false;
+  if (!navigator.share || !navigator.canShare) return false;
   try {
     return navigator.canShare({ files: [vcardFile(data)] });
   } catch {
@@ -812,15 +814,6 @@ function wireVCardDownloadLink(data: CardData, prefix: string): void {
   });
 }
 
-function recipientLocalNavHtml(ownCardLabel: string): string {
-  return `
-    <div class="btn-row recipient-local-nav">
-      <button type="button" class="btn btn-secondary" id="recipient-home-btn">${esc(ownCardLabel)}</button>
-      <button type="button" class="btn btn-secondary" id="recipient-received-btn">${esc(t("receivedCards"))}</button>
-    </div>
-  `;
-}
-
 function goToStackRoot(): void {
   history.replaceState(null, "", location.pathname);
   void renderStack();
@@ -828,81 +821,95 @@ function goToStackRoot(): void {
 
 function goToReceivedRoot(): void {
   history.replaceState(null, "", location.pathname);
+  scrollToTop();
   void renderReceivedPage();
 }
 
-export interface RecipientOpts {
-  onBack?: () => void;
-  entryId?: string;
+async function removeReceivedCard(id: string): Promise<void> {
+  invalidateReceivedPageSnapshot();
+  try {
+    await deleteReceivedEntry(id);
+  } catch {
+    showToast(t("removeCardFailed"));
+    return;
+  }
+  invalidateReceivedPageSnapshot();
+  scheduleCardSyncPush();
+  showToast(t("deleted"));
+  const view = currentView;
+  if (view.kind === "received-list") {
+    void renderReceivedPage(view.scrollY ?? window.scrollY);
+  } else if ((view.kind === "received-detail" || view.kind === "photo-detail") && view.id === id) {
+    goToReceivedRoot();
+  }
 }
 
-export async function renderRecipient(data: CardData, opts: RecipientOpts = {}): Promise<void> {
-  currentView = opts.entryId ? { kind: "received-detail", id: opts.entryId } : { kind: "other" };
+async function renderRecipient(data: CardData, entryId: string, onBack = goToReceivedRoot): Promise<void> {
+  const view = { kind: "received-detail", id: entryId, onBack } as const;
+  currentView = view;
+  closeMoreMenu();
   scrollToTop();
-  const inApp = isInAppBrowser(navigator.userAgent);
   const hasOwnCard = (await loadMine()).length > 0;
-  const ownCardLabel = hasOwnCard ? t("myCardAction") : t("createMyCard");
-  const canOpen = canOpenVCardWithApps(data);
-  const saveActionHtml = inApp
-    ? `
-      <div class="save-fallback">
-        <p>${esc(t("inAppBrowserWarning"))}</p>
-        <button class="btn btn-secondary btn-block" id="copy-link-btn" type="button">${esc(t("copyLink"))}</button>
-      </div>
-    `
-    : vcardActionsHtml(data, "recipient");
+  const ownCardLabel = hasOwnCard ? t("backToMyCards") : t("createMyCard");
+  const inApp = isInAppBrowser(navigator.userAgent);
+  const copyUrl = inApp
+    ? onBack === goToReceivedRoot ? location.href : `${location.origin}${location.pathname}#${await encodeCardFragment(data)}`
+    : "";
+  if (currentView !== view) return;
+  const saveButton = inApp
+    ? `<button type="button" class="btn btn-primary" id="copy-link-btn">${esc(t("copyLink"))}</button>`
+    : `<a class="btn btn-primary" id="recipient-download-vcard-link" href="#" download="${esc(vcardFilename(data))}" type="text/vcard">${esc(t("downloadVCard"))}</a>`;
 
   stage.innerHTML = `
     <div class="top-bar top-bar-back top-bar-split">
       <div class="top-bar-left">
-        ${opts.onBack ? `<button type="button" class="icon-btn" id="recipient-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>` : ""}
+        <button type="button" class="icon-btn" id="recipient-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
       </div>
       <div class="top-bar-actions">
-        <button type="button" class="icon-btn" id="recipient-more-menu-btn" aria-label="${esc(t("more"))}">&bull;&bull;&bull;</button>
+        ${moreButtonHtml("recipient-more-menu-btn")}
       </div>
     </div>
     ${cardFaceHtml(data)}
     ${contactSheetHtml(data)}
-    ${saveActionHtml}
-    ${opts.entryId ? `<button type="button" class="form-delete-btn" id="recipient-delete-btn">${esc(t("deleteThisCard"))}</button>` : ""}
-    ${opts.onBack ? "" : recipientLocalNavHtml(ownCardLabel)}
+    ${inApp ? `<div class="save-fallback"><p>${esc(t("inAppBrowserWarning"))}</p></div>` : ""}
+    <div class="vcard-actions btn-row recipient-actions">
+      ${saveButton}
+      <button type="button" class="btn btn-secondary" id="recipient-received-btn">${esc(t("viewReceivedCards"))}</button>
+    </div>
+    <button type="button" class="btn ${hasOwnCard ? "btn-secondary" : "btn-primary"} btn-block recipient-home-action" id="recipient-home-btn">${esc(ownCardLabel)}</button>
     <div class="footer-mark">${esc(t("poweredBy"))} <a href="https://myfield.one" target="_blank" rel="noopener">MyField</a></div>
   `;
 
-  if (opts.onBack) {
-    document.getElementById("recipient-back-btn")!.addEventListener("click", opts.onBack);
-  } else {
-    document.getElementById("recipient-home-btn")!.addEventListener("click", goToStackRoot);
-    document.getElementById("recipient-received-btn")!.addEventListener("click", goToReceivedRoot);
-  }
-
-  document.getElementById("recipient-more-menu-btn")!.addEventListener("click", () => {
-    openRecipientMoreMenu(data, { canOpen, inApp, ownCardLabel });
+  document.getElementById("recipient-back-btn")!.addEventListener("click", onBack);
+  document.getElementById("recipient-received-btn")!.addEventListener("click", onBack);
+  document.getElementById("recipient-home-btn")!.addEventListener("click", () => {
+    if (hasOwnCard) {
+      goToStackRoot();
+    } else {
+      void renderEditor(null, () => {
+        const editor = currentView;
+        void loadReceived().then((entries) => {
+          if (currentView !== editor) return;
+          const entry = entries.find((item) => item.id === entryId);
+          if (entry) void renderRecipient(entry.data, entryId, onBack);
+          else onBack();
+        });
+      });
+    }
   });
-
-  document.getElementById("recipient-delete-btn")?.addEventListener("click", async () => {
-    if (!opts.entryId) return;
-    invalidateReceivedPageSnapshot();
-    await deleteReceivedEntry(opts.entryId);
-    scheduleCardSyncPush();
-    showToast(t("deleted"));
-    void renderReceivedPage();
+  const moreButton = document.getElementById("recipient-more-menu-btn")!;
+  moreButton.addEventListener("click", () => {
+    openCardMoreMenu(moreButton, data, "received", () => removeReceivedCard(entryId));
   });
-
-  if (inApp) {
-    document.getElementById("copy-link-btn")!.addEventListener("click", async () => {
-      try {
-        await navigator.clipboard.writeText(location.href);
-        showToast(t("linkCopiedOpenInBrowser"));
-      } catch {
-        showToast(t("couldNotCopyLink"));
-      }
-    });
-    return;
-  }
-
+  document.getElementById("copy-link-btn")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(copyUrl);
+      showToast(t("linkCopiedOpenInBrowser"));
+    } catch {
+      showToast(t("couldNotCopyLink"));
+    }
+  });
   wireVCardDownloadLink(data, "recipient");
-  document.getElementById("recipient-open-vcard-btn")?.addEventListener("click", () => void openVCardWithApps(data));
 }
 
 export async function renderError(): Promise<void> {
@@ -928,39 +935,78 @@ export async function renderError(): Promise<void> {
 
 /* ============ "more" dropdown menu (anchored, not a sheet) ============ */
 
-function closeMoreMenu(): void {
-  const el = document.getElementById("more-dropdown");
-  if (el) el.remove();
+function moreButtonHtml(id: string): string {
+  return `<button type="button" class="icon-btn" id="${id}" aria-haspopup="menu" aria-expanded="false" aria-label="${esc(t("more"))}">&bull;&bull;&bull;</button>`;
+}
+
+function closeMoreMenu(restoreFocus = false): void {
+  const menu = document.getElementById("more-dropdown");
+  const triggerId = menu?.getAttribute("aria-labelledby");
+  const trigger = triggerId ? document.getElementById(triggerId) : null;
+  menu?.remove();
+  trigger?.setAttribute("aria-expanded", "false");
+  if (restoreFocus) trigger?.focus();
   document.removeEventListener("click", onMoreMenuOutsideClick);
   document.removeEventListener("keydown", onMoreMenuKeydown);
 }
 
-function onMoreMenuOutsideClick(e: MouseEvent): void {
+function onMoreMenuOutsideClick(event: MouseEvent): void {
   const menu = document.getElementById("more-dropdown");
-  const target = e.target as HTMLElement;
-  if (menu && !menu.contains(target) && target.id !== "more-menu-btn" && target.id !== "recipient-more-menu-btn") closeMoreMenu();
+  const triggerId = menu?.getAttribute("aria-labelledby");
+  const trigger = triggerId ? document.getElementById(triggerId) : null;
+  if (event.target instanceof Node && !menu?.contains(event.target) && !trigger?.contains(event.target)) {
+    closeMoreMenu();
+  }
 }
 
-function onMoreMenuKeydown(e: KeyboardEvent): void {
-  if (e.key === "Escape") closeMoreMenu();
-}
-
-function openMoreMenu(): void {
-  if (document.getElementById("more-dropdown")) {
+function onMoreMenuKeydown(event: KeyboardEvent): void {
+  const menu = document.getElementById("more-dropdown");
+  if (!menu) {
     closeMoreMenu();
     return;
   }
-  const anchor = document.getElementById("more-menu-btn")!.parentElement!;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeMoreMenu(true);
+  } else if (event.key === "Tab") {
+    closeMoreMenu(true);
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+    if (!items.length) return;
+    const index = items.findIndex((item) => item === document.activeElement);
+    const next = event.key === "ArrowDown" ? (index + 1) % items.length : (index <= 0 ? items.length - 1 : index - 1);
+    event.preventDefault();
+    items[next]?.focus();
+  }
+}
+
+function openDropdown(trigger: HTMLElement, content: string): HTMLDivElement | null {
+  if (document.getElementById("more-dropdown")) {
+    closeMoreMenu();
+    return null;
+  }
   const menu = document.createElement("div");
   menu.className = "dropdown-menu";
   menu.id = "more-dropdown";
   menu.setAttribute("role", "menu");
-  menu.innerHTML = `
+  menu.setAttribute("aria-labelledby", trigger.id);
+  menu.innerHTML = content;
+  trigger.parentElement!.appendChild(menu);
+  trigger.setAttribute("aria-expanded", "true");
+  menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus();
+  document.addEventListener("click", onMoreMenuOutsideClick);
+  document.addEventListener("keydown", onMoreMenuKeydown);
+  return menu;
+}
+
+function openMoreMenu(): void {
+  const trigger = document.getElementById("more-menu-btn")!;
+  const menu = openDropdown(trigger, `
     <button type="button" role="menuitem" id="menu-sync-btn">${esc(t("syncSettings"))}</button>
     <button type="button" role="menuitem" id="menu-export-btn">${esc(t("exportData"))}</button>
     <button type="button" role="menuitem" id="menu-settings-btn">${esc(t("settings"))}</button>
-  `;
-  anchor.appendChild(menu);
+  `);
+  if (!menu) return;
   menu.querySelector("#menu-sync-btn")!.addEventListener("click", () => {
     closeMoreMenu();
     void renderSyncPage(renderStack);
@@ -973,49 +1019,38 @@ function openMoreMenu(): void {
     closeMoreMenu();
     renderSettingsPage();
   });
-  // deferred so the click that opened the menu doesn't immediately close it
-  setTimeout(() => document.addEventListener("click", onMoreMenuOutsideClick), 0);
-  document.addEventListener("keydown", onMoreMenuKeydown);
 }
 
-function openRecipientMoreMenu(data: CardData, opts: { canOpen: boolean; inApp: boolean; ownCardLabel: string }): void {
-  if (document.getElementById("more-dropdown")) {
-    closeMoreMenu();
-    return;
-  }
-  const anchor = document.getElementById("recipient-more-menu-btn")!.parentElement!;
-  const filename = vcardFilename(data);
-  const saveItems = opts.inApp
-    ? ""
-    : `
-      <a role="menuitem" id="recipient-menu-download-vcard-link" href="#" download="${esc(filename)}" type="text/vcard">${esc(t("downloadVCard"))}</a>
-      ${opts.canOpen ? `<button type="button" role="menuitem" id="recipient-menu-open-vcard-btn">${esc(t("openWithApps"))}</button>` : ""}
-    `;
-  const menu = document.createElement("div");
-  menu.className = "dropdown-menu";
-  menu.id = "more-dropdown";
-  menu.setAttribute("role", "menu");
-  menu.innerHTML = `
-    ${saveItems}
-    <button type="button" role="menuitem" id="recipient-menu-home-btn">${esc(opts.ownCardLabel)}</button>
-    <button type="button" role="menuitem" id="recipient-menu-received-btn">${esc(t("receivedCards"))}</button>
-  `;
-  anchor.appendChild(menu);
-  if (!opts.inApp) wireVCardDownloadLink(data, "recipient-menu");
+function openCardMoreMenu(
+  trigger: HTMLElement,
+  data: CardData,
+  kind: "mine" | "received" | "photo",
+  onRemove: () => Promise<void>,
+): void {
+  const title = t(kind === "mine" ? "deleteThisCard" : "removeReceivedCard");
+  const canShare = kind === "received" && !isInAppBrowser(navigator.userAgent) && canOpenVCardWithApps(data);
+  const menu = openDropdown(trigger, `
+    ${canShare ? `<button type="button" role="menuitem" id="recipient-menu-open-vcard-btn">${esc(t("openWithApps"))}</button>` : ""}
+    <button type="button" role="menuitem" class="card-remove-menu-item" data-card-remove>${esc(title)}</button>
+  `);
+  if (!menu) return;
+
   menu.querySelector("#recipient-menu-open-vcard-btn")?.addEventListener("click", () => {
-    closeMoreMenu();
+    closeMoreMenu(true);
     void openVCardWithApps(data);
   });
-  menu.querySelector("#recipient-menu-home-btn")!.addEventListener("click", () => {
-    closeMoreMenu();
-    goToStackRoot();
+  menu.querySelector("[data-card-remove]")!.addEventListener("click", async () => {
+    closeMoreMenu(true);
+    const cardName = [...new Set([data.contact.fn, data.contact.org].filter(Boolean))].join(" · ");
+    const confirmed = await confirmRemoval({
+      title,
+      name: cardName,
+      detail: kind === "received" ? t("removeReceivedCardConfirm") : "",
+      cancel: t("cancel"),
+      confirm: t(kind === "mine" ? "deleteAction" : "removeAction"),
+    });
+    if (confirmed) await onRemove();
   });
-  menu.querySelector("#recipient-menu-received-btn")!.addEventListener("click", () => {
-    closeMoreMenu();
-    goToReceivedRoot();
-  });
-  setTimeout(() => document.addEventListener("click", onMoreMenuOutsideClick), 0);
-  document.addEventListener("keydown", onMoreMenuKeydown);
 }
 
 /* ============ photo cards: stored as a "photo" kind received entry, no
@@ -1079,6 +1114,7 @@ function restoreReceivedPageSnapshot(): boolean {
   if (!receivedPageSnapshot) return false;
   const snapshot = receivedPageSnapshot;
   receivedPageSnapshot = null;
+  currentView = { kind: "received-list" };
   window.scrollTo({ top: snapshot.scrollY, left: 0 });
   stage.replaceChildren(...snapshot.nodes);
   window.scrollTo({ top: snapshot.scrollY, left: 0 });
@@ -1095,10 +1131,13 @@ function restoreOrRenderReceivedPage(): void {
    card in front) or a flat 2-column grid — a plain device-local display
    preference. ============ */
 
-export async function renderReceivedPage(): Promise<void> {
-  currentView = { kind: "received-list" };
+export async function renderReceivedPage(scrollY?: number): Promise<void> {
+  const view: Extract<CurrentView, { kind: "received-list" }> = { kind: "received-list", scrollY };
+  currentView = view;
+  closeMoreMenu();
   invalidateReceivedPageSnapshot();
   const received = (await loadReceived()).slice().sort((a, b) => Date.parse(a.receivedAt) - Date.parse(b.receivedAt));
+  if (currentView !== view) return;
   const layout = loadReceivedLayout();
   const listClass = layout === "grid" ? "stack-list grid-layout" : "stack-list";
   const body = received.length
@@ -1157,11 +1196,20 @@ export async function renderReceivedPage(): Promise<void> {
     btn.addEventListener("click", () => {
       const entry = received.find((r) => r.id === btn.getAttribute("data-open-received"));
       if (!entry) return;
+      const scrollY = window.scrollY;
       captureReceivedPageSnapshot(received);
       if (cardPhotoAsset(entry.data)) void renderPhotoDetail(entry);
-      else void renderRecipient(entry.data, { onBack: restoreOrRenderReceivedPage, entryId: entry.id });
+      else void renderRecipient(entry.data, entry.id, () => {
+        if (!restoreReceivedPageSnapshot()) {
+          void renderReceivedPage(scrollY);
+        }
+      });
     });
   });
+  if (scrollY !== undefined) {
+    window.scrollTo(0, scrollY);
+    view.scrollY = undefined;
+  }
   void hydrateReceivedPhotoFaces(received);
   void ensureReceivedPhotoPreviews(received);
 }
@@ -1227,22 +1275,27 @@ async function refreshCurrentViewAfterSync(): Promise<void> {
   }
   if (view.kind === "mine-detail") {
     const card = (await loadMine()).find((item) => item.id === view.id);
+    if (currentView !== view) return;
+    if (history.state?.mycardShare) {
+      history.replaceState(null, "", location.pathname + location.search);
+    }
     if (card) renderDetail(card);
     else await renderStack();
     return;
   }
   if (view.kind === "received-list") {
-    await renderReceivedPage();
+    await renderReceivedPage(view.scrollY ?? window.scrollY);
     return;
   }
   if (view.kind === "received-detail" || view.kind === "photo-detail") {
     const entry = (await loadReceived()).find((item) => item.id === view.id);
+    if (currentView !== view) return;
     if (!entry) {
-      await renderReceivedPage();
+      goToReceivedRoot();
       return;
     }
     if (cardPhotoAsset(entry.data)) await renderPhotoDetail(entry);
-    else await renderRecipient(entry.data, { onBack: restoreOrRenderReceivedPage, entryId: entry.id });
+    else await renderRecipient(entry.data, entry.id, view.kind === "received-detail" ? view.onBack : restoreOrRenderReceivedPage);
   }
 }
 
@@ -1638,12 +1691,14 @@ async function renderPhotoEdit(entry: ReceivedEntry): Promise<void> {
 // renderPhotoDetail re-renders as its own fallback (see runScan's catch
 // below), since re-running unattended each time would loop forever.
 async function renderPhotoDetail(entry: ReceivedEntry, autoScan = false): Promise<void> {
-  currentView = { kind: "photo-detail", id: entry.id };
+  const view = { kind: "photo-detail", id: entry.id } as const;
+  currentView = view;
+  closeMoreMenu();
   scrollToTop();
   const cardPhoto = cardPhotoAsset(entry.data);
   if (!cardPhoto) return;
   const photoDataUrl = await loadCardAssetDataUrl(cardPhoto);
-  if (!photoDataUrl) return;
+  if (!photoDataUrl || currentView !== view) return;
   const hasRecognizedContact = Boolean(entry.data.contact.fn || entry.data.contact.title || entry.data.contact.department || entry.data.contact.org || entry.data.contact.note || entry.data.contact.phones?.length || entry.data.contact.emails?.length || entry.data.contact.addresses?.length || entry.data.contact.urls?.length);
   const scanActionHtml = hasRecognizedContact
     ? `
@@ -1655,24 +1710,23 @@ async function renderPhotoDetail(entry: ReceivedEntry, autoScan = false): Promis
     : `<button type="button" class="btn btn-primary btn-block" id="photo-scan-btn">${esc(t("scanCard"))}</button>`;
 
   stage.innerHTML = `
-    <div class="top-bar top-bar-back">
-      <button type="button" class="icon-btn" id="photo-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
+    <div class="top-bar top-bar-back top-bar-split">
+      <div class="top-bar-left">
+        <button type="button" class="icon-btn" id="photo-back-btn" aria-label="${esc(t("back"))}">&lsaquo;</button>
+      </div>
+      <div class="top-bar-actions">${moreButtonHtml("photo-more-menu-btn")}</div>
     </div>
     ${photoCardHtml(photoDataUrl, cardPhoto.transform)}
     ${hasRecognizedContact ? identitySummaryHtml(entry.data.contact) : ""}
     ${hasRecognizedContact ? contactSheetHtml(entry.data) : ""}
     <div id="scan-action-area">${scanActionHtml}</div>
     ${hasRecognizedContact ? vcardActionsHtml(entry.data, "photo") : ""}
-    <button type="button" class="form-delete-btn" id="photo-delete-btn">${esc(t("deleteThisCard"))}</button>
   `;
 
   document.getElementById("photo-back-btn")!.addEventListener("click", restoreOrRenderReceivedPage);
-  document.getElementById("photo-delete-btn")!.addEventListener("click", async () => {
-    invalidateReceivedPageSnapshot();
-    await deleteReceivedEntry(entry.id);
-    scheduleCardSyncPush();
-    showToast(t("deleted"));
-    void renderReceivedPage();
+  const photoMoreButton = document.getElementById("photo-more-menu-btn")!;
+  photoMoreButton.addEventListener("click", () => {
+    openCardMoreMenu(photoMoreButton, entry.data, "photo", () => removeReceivedCard(entry.id));
   });
 
   if (hasRecognizedContact) {
@@ -2187,6 +2241,7 @@ export async function initApp(): Promise<void> {
   }
   const fragment = location.hash.slice(1);
   if (fragment) {
+    const ownShareHistory = history.state?.mycardShare === true;
     try {
       const data = await decodeCardFragment(fragment);
       if (!data) throw new Error("bad format");
@@ -2202,14 +2257,20 @@ export async function initApp(): Promise<void> {
         renderDetail(ownCard);
         return;
       }
+      if (ownShareHistory) {
+        goToStackRoot();
+        void startBackgroundCardSync().then(offerSyncReconnect);
+        return;
+      }
       // Auto-saved on open (no separate "Save" tap — one save action,
       // "Save to Contacts" below, is enough). Duplicates are handled by
       // addReceived's id-keyed upsert, not by asking the user to opt in:
       // re-opening the same link (or a re-share after an edit) updates the
       // existing Received Cards entry instead of piling up a new one.
-      await addReceived(data);
+      const entryId = await addReceived(data);
+      if (!entryId) throw new Error("Could not save received card");
       invalidateReceivedPageSnapshot();
-      await renderRecipient(data);
+      await renderRecipient(data, entryId);
       scheduleCardSyncPush();
     } catch {
       await renderError();

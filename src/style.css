@@ -606,21 +606,6 @@ body {
 .vcard-actions {
   margin-top: 24px;
 }
-.form-delete-btn {
-  display: block;
-  width: 100%;
-  text-align: center;
-  margin-top: 14px;
-  background: none;
-  border: none;
-  color: rgba(241, 239, 232, 0.4);
-  font-size: 13px;
-  cursor: pointer;
-}
-.form-delete-btn:hover {
-  color: #c96a4e;
-}
-
 /* ---- top bar (list toggle / back) ---- */
 .top-bar {
   position: sticky;
@@ -1289,10 +1274,53 @@ body:has(.home-cards) {
   margin: 14px 12px 0;
 }
 
-.home-actions .btn {
+.recipient-home-action {
+  margin-top: 10px;
+}
+.home-actions .btn,
+.recipient-actions .btn {
   display: flex;
   align-items: center;
   justify-content: center;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+
+.card-removal-dialog {
+  width: min(360px, calc(100% - 40px));
+  max-height: calc(100dvh - 40px);
+  padding: 20px;
+  color: var(--text);
+  background: var(--stage);
+  border: 1px solid var(--stage-line);
+  border-radius: 16px;
+}
+.card-removal-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.65);
+}
+.card-removal-dialog h2 {
+  margin: 0;
+  font-size: 17px;
+}
+.card-removal-dialog p {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.card-removal-name {
+  font-weight: 600;
+}
+.card-removal-dialog .btn-row {
+  margin-top: 20px;
+}
+.card-removal-dialog .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.card-removal-confirm {
+  color: #fff;
+  background: #9b3e2e;
+}
+.dropdown-menu .card-remove-menu-item {
+  color: #f5a99a;
 }

@@ -6,6 +6,7 @@
 - Existing sync users reconnect once on each device and are prompted to do so.
 - Added support for serving earlier versions at `/vVERSION/`.
 - Kept My Card actions visible below the stack and added Sync and Export shortcuts.
+- Unified linked and saved card details and added confirmation before deleting or removing cards.
 
 ## 0.9.7 - 2026-08-07
 
