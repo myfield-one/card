@@ -445,7 +445,7 @@ body {
   background: #0f1f1b;
 }
 /* The 4th, user-editable slot before a color's been picked for this card —
-   same dashed "tap to add" language as the empty card placeholder. */
+   same dashed "tap to add" language as .add-card-tile elsewhere. */
 .theme-swatch-color-empty {
   display: flex;
   align-items: center;
@@ -1113,30 +1113,29 @@ body {
 .stack-list.grid-layout .stack-item + .stack-item {
   margin-top: 0;
 }
-.empty-card-placeholder {
+.add-card-tile {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   width: 100%;
   aspect-ratio: 85.6 / 54;
-  margin-top: 20px;
-  border: 1.5px dashed var(--stage-line);
+  border: 1.5px dashed var(--accent);
   border-radius: 18px;
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0)),
     transparent;
-  color: rgba(241, 239, 232, 0.55);
+  color: var(--accent-bright);
   font: inherit;
   font-size: 13px;
   cursor: pointer;
 }
-.empty-card-plus {
-  display: block;
-  margin-bottom: 8px;
-  color: var(--accent-bright);
+.add-card-tile > span {
   font-size: 34px;
   line-height: 1;
+}
+.add-card-tile:hover {
+  background-color: rgba(30, 143, 136, 0.12);
 }
 .stack-loading-placeholder {
   width: 100%;
@@ -1288,17 +1287,6 @@ body:has(.home-cards) {
 .home-actions + .home-guidance {
   flex: 0 0 auto;
   margin: 14px 12px 0;
-}
-
-.home-cards .empty-card-placeholder {
-  margin-top: 0;
-  border-color: var(--accent);
-}
-.home-cards .empty-card-placeholder .empty-card-plus {
-  margin-bottom: 0;
-}
-.home-cards .empty-card-placeholder:hover {
-  background-color: rgba(30, 143, 136, 0.12);
 }
 
 .home-actions .btn {

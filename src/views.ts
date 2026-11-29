@@ -660,8 +660,8 @@ export async function renderStack(): Promise<void> {
         `;
       })()
     : `
-        <button type="button" class="empty-card-placeholder" id="stack-new-card-placeholder" aria-label="${esc(t("newCard"))}">
-          <span class="empty-card-plus" aria-hidden="true">+</span>
+        <button type="button" class="add-card-tile" id="stack-add-card-tile" aria-label="${esc(t("newCard"))}">
+          <span aria-hidden="true">+</span>
         </button>
       `;
 
@@ -683,7 +683,7 @@ export async function renderStack(): Promise<void> {
     });
   });
   document.getElementById("stack-new-card-btn")!.addEventListener("click", () => void renderEditor(null));
-  document.getElementById("stack-new-card-placeholder")?.addEventListener("click", () => void renderEditor(null));
+  document.getElementById("stack-add-card-tile")?.addEventListener("click", () => void renderEditor(null));
   document.getElementById("home-sync-tip-btn")?.addEventListener("click", () => void renderSyncPage(renderStack));
   wireStackHeader();
 
