@@ -960,14 +960,18 @@ function onMoreMenuOutsideClick(event: MouseEvent): void {
 }
 
 function onMoreMenuKeydown(event: KeyboardEvent): void {
+  const menu = document.getElementById("more-dropdown");
+  if (!menu) {
+    closeMoreMenu();
+    return;
+  }
   if (event.key === "Escape") {
     event.preventDefault();
     closeMoreMenu(true);
   } else if (event.key === "Tab") {
     closeMoreMenu(true);
   } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-    const menu = document.getElementById("more-dropdown");
-    const items = Array.from(menu?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+    const items = Array.from(menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
     if (!items.length) return;
     const index = items.findIndex((item) => item === document.activeElement);
     const next = event.key === "ArrowDown" ? (index + 1) % items.length : (index <= 0 ? items.length - 1 : index - 1);

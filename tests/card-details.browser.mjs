@@ -185,6 +185,12 @@ try {
   await shown("#stack-add-card-tile");
   assert.equal(await evaluate("location.hash"), "");
   assert.equal(await evaluate(`import("/src/storage.ts").then(async m => (await m.loadReceived()).length)`), 0);
+
+  await click("#more-menu-btn");
+  await shown("#more-dropdown");
+  await open("invalid-share", ".error-panel");
+  assert.equal(await has("#more-dropdown"), false);
+  assert.equal(await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))'), true);
   assert.deepEqual(errors, []);
   console.log("Card detail, IndexedDB, navigation races, and share fragment smoke passed.");
 } finally {
