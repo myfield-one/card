@@ -1,4 +1,4 @@
-import { normalizeCardData, normalizePhotoTransform, type CardAsset, type CardData, type PhotoTransform } from "./crypto";
+import { normalizeCardData, normalizePhotoTransform, type CardAsset, type CardData, type PhotoTransform } from "./crypto.ts";
 import { isImageDataUrl, isUuid } from "./validators.ts";
 
 // Local-only storage. Authored Mine cards and Received Cards both live in

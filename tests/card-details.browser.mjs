@@ -158,13 +158,16 @@ try {
 
   await click("#received-back-btn");
   await click("[data-open-mine]");
-  await click("#share-btn");
+  const previousHistoryLength = await evaluate("history.length");
+  await evaluate(`const share = document.getElementById("share-btn"); share.click(); share.click();`);
   await shown("#share-done-btn");
-  assert.notEqual(await evaluate("location.hash"), "");
+  const ownShareHash = await evaluate("location.hash");
+  assert.notEqual(ownShareHash, "");
   await evaluate("requestCardRefresh()");
   await shown("#mine-more-menu-btn");
   assert.equal(await evaluate("location.hash"), "");
   assert.equal(await evaluate("history.state?.mycardShare ?? false"), false);
+  assert.equal(await evaluate("history.length"), previousHistoryLength + 1);
 
   const mineId = await evaluate(`import("/src/storage.ts").then(async m => (await m.loadMine())[0].id)`);
   await confirm("#mine-more-menu-btn", "remove");
@@ -175,6 +178,13 @@ try {
     active: m.loadActiveMineId(),
   }))`);
   assert.deepEqual(mineState, { count: 0, markers: [mineId], active: "" });
+  await evaluate(`history.replaceState({ mycardShare: true }, "", ${JSON.stringify(ownShareHash)})`);
+  const reloaded = client.waitForEvent("Page.loadEventFired");
+  await client.send("Page.reload");
+  await reloaded;
+  await shown("#stack-add-card-tile");
+  assert.equal(await evaluate("location.hash"), "");
+  assert.equal(await evaluate(`import("/src/storage.ts").then(async m => (await m.loadReceived()).length)`), 0);
   assert.deepEqual(errors, []);
   console.log("Card detail, IndexedDB, navigation races, and share fragment smoke passed.");
 } finally {

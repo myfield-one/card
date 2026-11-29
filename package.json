@@ -13,6 +13,7 @@
     "test": "node --test --experimental-strip-types tests/*.test.ts"
   },
   "devDependencies": {
+    "fake-indexeddb": "6.2.4",
     "typescript": "5.5.4",
     "vite": "^5.4.0"
   },

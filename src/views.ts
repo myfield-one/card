@@ -487,23 +487,10 @@ export function renderDetail(data: MineCard): void {
     }, 150);
   };
 
-  const getShareUrl = async (): Promise<string> => {
-    if (shareUrl) return shareUrl;
-    const fragment = await encodeCardFragment(data);
-    shareUrl = `${location.origin}${location.pathname}#${fragment}`;
-    return shareUrl;
-  };
-
   const showFront = (): void => {
     flipTo(cardFaceHtml(data));
     infoEl.innerHTML = contactSheetHtml(data);
     footerEl.textContent = t("onlyYouCanEditOrShare");
-  };
-
-  const showBack = async (): Promise<string> => {
-    const url = await getShareUrl();
-    flipTo(shareBackHtml(url, data.profile?.theme || "beige", data.profile?.customColor, data.contact.fn), () => wireShareBack(flip));
-    return url;
   };
 
   const showShareDetails = (url: string): void => {
@@ -550,9 +537,11 @@ export function renderDetail(data: MineCard): void {
 
   const enterShare = async (): Promise<void> => {
     if (sharing) return;
-    const url = await showBack();
-    if (currentView !== view) return;
+    const url = shareUrl ?? `${location.origin}${location.pathname}#${await encodeCardFragment(data)}`;
+    if (currentView !== view || sharing) return;
+    shareUrl = url;
     closeMoreMenu();
+    flipTo(shareBackHtml(url, data.profile?.theme || "beige", data.profile?.customColor, data.contact.fn), () => wireShareBack(flip));
     // Visible address bar = the share link, so the browser's own native
     // share/forward affordance (offered below as a fallback) actually
     // shares the right thing. pushState, not a real navigation, so it
@@ -2248,6 +2237,7 @@ export async function initApp(): Promise<void> {
   }
   const fragment = location.hash.slice(1);
   if (fragment) {
+    const ownShareHistory = history.state?.mycardShare === true;
     try {
       const data = await decodeCardFragment(fragment);
       if (!data) throw new Error("bad format");
@@ -2261,6 +2251,11 @@ export async function initApp(): Promise<void> {
       if (ownCard) {
         history.replaceState(null, "", location.pathname);
         renderDetail(ownCard);
+        return;
+      }
+      if (ownShareHistory) {
+        goToStackRoot();
+        void startBackgroundCardSync().then(offerSyncReconnect);
         return;
       }
       // Auto-saved on open (no separate "Save" tap — one save action,
