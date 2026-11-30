@@ -1,14 +1,11 @@
 # Changelog
 
-## 0.9.8-alpha.0 - Unreleased
+## 0.9.8 - 2026-11-30
 
-- Integrated the MyField SDK.
-- Sync checks for changes over HTTP instead of a live stream.
-- Devices authorized in 0.9.7 keep syncing without authorizing again.
-- Simplified home actions and unified card detail views.
-- Added confirmation for card deletion and removal.
+- Moved sync to HTTP via the MyField SDK. Same-site upgrades restore compatible grants.
 - Added vCard export for individual cards.
 - Improved sync recovery, including retries for missing photos.
+- Simplified home actions and unified card details.
 
 ## 0.9.7 - 2026-08-07
 
