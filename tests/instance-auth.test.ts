@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ClientError, type BucketGrant, type InstanceKey } from "@myfield/sdk";
 import "fake-indexeddb/auto";
-import { importLegacyIdentity, needsSyncReconnect, readLegacyBucketGrant } from "../src/sync/instance-auth.ts";
+import {
+  clearAuthorizationAfterDisconnect, importLegacyGrant, importLegacyIdentity, needsSyncReconnect, readLegacyBucketGrant,
+  retriesCardFeed,
+} from "../src/sync/instance-auth.ts";
 
 const legacyKey = { instanceId: "legacy-instance" } as InstanceKey;
 
@@ -106,4 +109,31 @@ test("legacy migration reads the active device grant and leaves a signed-out dev
   } finally {
     db.close();
   }
+});
+
+test("a legacy grant is imported only while sync is wanted", async () => {
+  const grant = { grantRecordId: "ar_1" } as BucketGrant;
+  const imported: unknown[] = [];
+  const instance = { async importKey(_key: InstanceKey, options: unknown) { imported.push(options); } };
+  assert.equal(await importLegacyGrant(instance, legacyKey, grant, "https://api.example", () => false), false);
+  assert.deepEqual(imported, []);
+  assert.equal(await importLegacyGrant(instance, legacyKey, grant, "https://api.example", () => true), true);
+  assert.deepEqual(imported, [{ bucketGrant: grant, apiUrl: "https://api.example" }]);
+});
+
+test("connecting after an explicit disconnect clears any surviving SDK authorization first", async () => {
+  let disconnects = 0;
+  const instance = { async disconnect() { disconnects++; } };
+  await clearAuthorizationAfterDisconnect(instance, true);
+  await clearAuthorizationAfterDisconnect(instance, null);
+  assert.equal(disconnects, 0);
+  await clearAuthorizationAfterDisconnect(instance, false);
+  assert.equal(disconnects, 1);
+});
+
+test("the feed is not retried on a timer after authorization loss or a storage policy denial", () => {
+  assert.equal(retriesCardFeed(new ClientError("NOT_AUTHORIZED", "revoked")), false);
+  assert.equal(retriesCardFeed(new ClientError("APP_POLICY_DENIED", "storage off", { status: 403 })), false);
+  assert.equal(retriesCardFeed(new ClientError("NETWORK_ERROR", "offline", { retryable: true })), true);
+  assert.equal(retriesCardFeed(new ClientError("INVALID_RESPONSE", "bad cursor")), true);
 });

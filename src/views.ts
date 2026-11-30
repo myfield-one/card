@@ -70,6 +70,7 @@ import {
   onCardSyncDisconnected,
   resetCardSyncRuntime,
 } from "./sync/cloud";
+import { retriesCardFeed } from "./sync/instance-auth";
 import type { createCardSyncController } from "./sync/card-sync-controller";
 
 import { deriveCardSyncPresentation, type CardSyncIssue } from "./sync/presentation";
@@ -1424,7 +1425,7 @@ function startCardSyncWatch(): void {
     cardSyncWatchRetryDelay = CARD_SYNC_WATCH_RETRY_MIN_MS;
     check();
   }).catch(error => {
-    retry = !isCardSyncAuthorizationError(error);
+    retry = retriesCardFeed(error);
     if (controller === cardSyncController) console.warn("[sync] feed stopped", error);
   }).finally(() => {
     if (watchingCardSync === controller) watchingCardSync = null;

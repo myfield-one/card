@@ -1,7 +1,15 @@
 import { ClientError, createInstance, type Instance } from "@myfield/sdk";
 import { BucketSyncClient } from "./bucket-sync-client";
 import { createCardSyncController } from "./card-sync-controller";
-import { importLegacyIdentity, needsSyncReconnect, readLegacyBucketGrant, readLegacyInstanceKey } from "./instance-auth";
+import { loadCardSyncIntent } from "../storage";
+import {
+  clearAuthorizationAfterDisconnect,
+  importLegacyGrant,
+  importLegacyIdentity,
+  needsSyncReconnect,
+  readLegacyBucketGrant,
+  readLegacyInstanceKey,
+} from "./instance-auth";
 
 const appId = "card.myfield.one";
 const options = { autoSync: false };
@@ -54,6 +62,7 @@ export async function handleCardSyncAuthCallback(): Promise<"none" | "approved" 
 
 export async function authorizeCardSync(): Promise<void> {
   const current = getRuntime();
+  await clearAuthorizationAfterDisconnect(current.instance, loadCardSyncIntent());
   await prepareIdentity(current);
   if (current === runtime) await current.instance.connect(options);
 }
@@ -67,12 +76,8 @@ export async function connectCardSync() {
     if (!legacyKey) return null;
     const bucketGrant = await readLegacyBucketGrant(appId, legacyKey.instanceId);
     if (!bucketGrant || current !== runtime) return null;
-    try {
-      await current.instance.importKey(legacyKey, { bucketGrant, apiUrl: legacyApiUrl });
-    } catch (error) {
-      if (error instanceof ClientError && (error.code === "KEY_EXISTS" || error.code === "INVALID_INPUT")) return null;
-      throw error;
-    }
+    const syncWanted = () => loadCardSyncIntent() !== false;
+    if (!await importLegacyGrant(current.instance, legacyKey, bucketGrant, legacyApiUrl, syncWanted)) return null;
     if (current !== runtime) return null;
     state = await current.instance.resume(options);
   }

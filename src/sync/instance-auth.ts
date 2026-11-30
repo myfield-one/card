@@ -105,6 +105,39 @@ export async function importLegacyIdentity(
   }
 }
 
+type GrantTarget = {
+  importKey(key: InstanceKey, options: { bucketGrant: BucketGrant; apiUrl: string }): Promise<void>;
+};
+
+export async function importLegacyGrant(
+  instance: GrantTarget,
+  key: InstanceKey,
+  bucketGrant: BucketGrant,
+  apiUrl: string,
+  syncWanted: () => boolean,
+): Promise<boolean> {
+  if (!syncWanted()) return false;
+  try {
+    await instance.importKey(key, { bucketGrant, apiUrl });
+  } catch (error) {
+    if (error instanceof ClientError && (error.code === "KEY_EXISTS" || error.code === "INVALID_INPUT")) return false;
+    throw error;
+  }
+  return true;
+}
+
+// After an explicit disconnect, a grant can survive an interrupted disconnect or a racing import in another tab.
+export async function clearAuthorizationAfterDisconnect(
+  instance: { disconnect(): Promise<void> },
+  intent: boolean | null,
+): Promise<void> {
+  if (intent === false) await instance.disconnect();
+}
+
+export function retriesCardFeed(error: unknown): boolean {
+  return !(error instanceof ClientError && (error.code === "NOT_AUTHORIZED" || error.code === "APP_POLICY_DENIED"));
+}
+
 export async function needsSyncReconnect(
   reconnected: boolean,
   dismissed: boolean,
