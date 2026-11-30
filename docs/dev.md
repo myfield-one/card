@@ -36,10 +36,9 @@ the service worker caches only the root shell, so version paths need a network
 connection.
 
 For a local integration preview, run `npm run dev` with `VITE_MYFIELD_AUTH_URL`
-(or `VITE_WEB_BASE`) pointing at the test Auth. For legacy grant migration,
-Card uses `VITE_API_BASE` when set and defaults to `https://api.myfield.one`.
-Set `VITE_API_BASE` explicitly when migrating a grant from another environment.
-Use the same browser profile and origin for both versions to share IndexedDB.
+(or `VITE_WEB_BASE`) pointing at the test Auth and `VITE_API_BASE` at its API;
+otherwise legacy grant migration uses `https://api.myfield.one`. To test the
+0.9.7 upgrade, run both versions in one browser profile and origin.
 
 The app deploys as static files. `public/_headers` defines cache policy:
 HTML is revalidated, hashed Vite assets are immutable, and public assets use
