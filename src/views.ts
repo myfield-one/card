@@ -947,7 +947,6 @@ export async function renderError(): Promise<void> {
   stage.innerHTML = `
     <div class="error-panel">
       <h1>${esc(t("linkUnreadableTitle"))}</h1>
-      <p>${esc(t("linkUnreadableBody"))}</p>
       <p>${esc(t("linkRecoveryHint"))}</p>
       <div class="btn-row">
         <button type="button" class="btn btn-primary" id="error-home-btn">${esc(ownCardLabel)}</button>

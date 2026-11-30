@@ -236,6 +236,10 @@ try {
   await click("#more-menu-btn");
   await shown("#more-dropdown");
   await open("invalid-share", ".error-panel");
+  assert.equal(await evaluate('document.querySelector(".error-panel h1").textContent'), "Couldn’t open this card");
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".error-panel p"), p => p.textContent)'), [
+    "Scan the QR code again or open the full link in your browser.",
+  ]);
   assert.equal(await has("#more-dropdown"), false);
   assert.equal(await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))'), true);
   assert.deepEqual(errors, []);
