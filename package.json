@@ -1,9 +1,14 @@
 {
   "name": "@myfield/card",
   "private": true,
-  "version": "0.9.8-alpha.0",
+  "version": "0.9.8",
   "author": "OPENTECH AI PTE. LTD.",
   "license": "Apache-2.0",
+  "homepage": "https://card.myfield.one/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/myfield-one/card.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
