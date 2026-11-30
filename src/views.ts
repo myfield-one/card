@@ -899,7 +899,7 @@ async function renderRecipient(data: CardData, entryId: string, onBack = goToRec
     ${inApp ? `<div class="save-fallback"><p>${esc(t("inAppBrowserWarning"))}</p></div>` : ""}
     <div class="vcard-actions btn-row recipient-actions">
       ${saveButton}
-      <button type="button" class="btn btn-secondary" id="recipient-received-btn">${esc(t("viewReceivedCards"))}</button>
+      <button type="button" class="btn btn-secondary" id="recipient-received-btn">${esc(t("receivedCards"))}</button>
     </div>
     <button type="button" class="btn ${hasOwnCard ? "btn-secondary" : "btn-primary"} btn-block recipient-home-action" id="recipient-home-btn">${esc(ownCardLabel)}</button>
     <div class="footer-mark">${esc(t("poweredBy"))} <a href="https://myfield.one" target="_blank" rel="noopener">MyField</a></div>
@@ -1053,16 +1053,15 @@ function openCardMoreMenu(
   onRemove: () => Promise<void>,
 ): void {
   const title = t(kind === "mine" ? "deleteThisCard" : "removeReceivedCard");
-  const canShare = kind === "received" && !isInAppBrowser(navigator.userAgent) && canOpenVCardWithApps(data);
   const menu = openDropdown(trigger, `
-    ${canShare ? `<button type="button" role="menuitem" id="recipient-menu-open-vcard-btn">${esc(t("openWithApps"))}</button>` : ""}
+    ${kind !== "photo" ? `<button type="button" role="menuitem" id="card-menu-export-vcard-btn">${esc(t("exportVCard"))}</button>` : ""}
     <button type="button" role="menuitem" class="card-remove-menu-item" data-card-remove>${esc(title)}</button>
   `);
   if (!menu) return;
 
-  menu.querySelector("#recipient-menu-open-vcard-btn")?.addEventListener("click", () => {
+  menu.querySelector("#card-menu-export-vcard-btn")?.addEventListener("click", () => {
     closeMoreMenu(true);
-    void openVCardWithApps(data);
+    downloadTextFile(buildVCard(data), vcardFilename(data), "text/vcard;charset=utf-8");
   });
   menu.querySelector("[data-card-remove]")!.addEventListener("click", async () => {
     closeMoreMenu(true);
