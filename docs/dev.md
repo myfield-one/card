@@ -36,8 +36,9 @@ the service worker caches only the root shell, so version paths need a network
 connection.
 
 For a local integration preview, run `npm run dev` with `VITE_MYFIELD_AUTH_URL`
-(or `VITE_WEB_BASE`) pointing at the test Auth. The SDK takes the API address
-and bucket from the grant; existing sync users reconnect once per device.
+(or `VITE_WEB_BASE`) pointing at the test Auth and `VITE_API_BASE` at its API;
+otherwise legacy grant migration uses `https://api.myfield.one`. To test the
+0.9.7 upgrade, run both versions in one browser profile and origin.
 
 The app deploys as static files. `public/_headers` defines cache policy:
 HTML is revalidated, hashed Vite assets are immutable, and public assets use

@@ -70,6 +70,7 @@ import {
   onCardSyncDisconnected,
   resetCardSyncRuntime,
 } from "./sync/cloud";
+import { retriesCardFeed } from "./sync/instance-auth";
 import type { createCardSyncController } from "./sync/card-sync-controller";
 
 import { deriveCardSyncPresentation, type CardSyncIssue } from "./sync/presentation";
@@ -440,7 +441,7 @@ export async function renderEditor(existing: MineCard | null, returnToRecipient?
     }
     await saveMine(mine);
     storeActiveMineId(saved.id);
-    scheduleCardSyncPush();
+    scheduleCardSync();
     if (returnToRecipient) goToStackRoot();
     else renderDetail(saved);
   });
@@ -521,7 +522,7 @@ export function renderDetail(data: MineCard): void {
           showToast(t("removeCardFailed"));
           return;
         }
-        scheduleCardSyncPush();
+        scheduleCardSync();
         showToast(t("deleted"));
         if (currentView.kind === "mine-detail" && currentView.id === data.id) goToStackRoot();
       });
@@ -752,7 +753,7 @@ function showOnboarding(): void {
     document.getElementById("onboarding-overlay")?.remove();
     if (syncReconnectAfterOnboarding) {
       syncReconnectAfterOnboarding = false;
-      showSyncReconnectNotice();
+      if (cardSyncIntent == null && cardSyncIssue === "authorization") showSyncReconnectNotice();
     }
   });
 }
@@ -861,7 +862,7 @@ async function removeReceivedCard(id: string): Promise<void> {
     return;
   }
   invalidateReceivedPageSnapshot();
-  scheduleCardSyncPush();
+  scheduleCardSync();
   showToast(t("removed"));
   const view = currentView;
   if (view.kind === "received-list") {
@@ -1203,7 +1204,7 @@ export async function renderReceivedPage(scrollY?: number): Promise<void> {
       const dataUrl = await readOriginalPhoto(file);
       const previewDataUrl = await createPhotoThumbnail(dataUrl).catch(() => undefined);
       const id = await addReceivedPhoto(dataUrl, previewDataUrl);
-      scheduleCardSyncPush();
+      scheduleCardSync();
       showToast(t("photoSaved"));
       const entry = (await loadReceived()).find((item) => item.id === id);
       if (entry) void renderPhotoEdit(entry);
@@ -1280,8 +1281,12 @@ const CONTACT_VALUE_TYPES = new Set<ContactValueType>(["work", "home", "mobile",
 const CARD_SYNC_PUSH_DEBOUNCE_MS = 1000;
 const CARD_SYNC_PUSH_MAX_WAIT_MS = 5000;
 const CARD_SYNC_RECOVERY_COOLDOWN_MS = 15_000;
+const CARD_SYNC_WATCH_RETRY_MIN_MS = 30_000;
+const CARD_SYNC_WATCH_RETRY_MAX_MS = 30 * 60_000;
 let cardSyncController: ReturnType<typeof createCardSyncController> | null = null;
-let cardSyncHintsStarted = false;
+let watchingCardSync: ReturnType<typeof createCardSyncController> | null = null;
+let cardSyncWatchRetryTimer: number | null = null;
+let cardSyncWatchRetryDelay = CARD_SYNC_WATCH_RETRY_MIN_MS;
 let cardSyncPushDebounceTimer: number | null = null;
 let cardSyncPushMaxWaitTimer: number | null = null;
 let cardSyncPushing = false;
@@ -1406,14 +1411,31 @@ function clearCardSyncPushTimers(): void {
   }
 }
 
-function startCardSyncHints(): void {
-  if (!cardSyncController || cardSyncHintsStarted) return;
-  cardSyncHintsStarted = true;
-  cardSyncController.startRemoteHints(() => {
-    void runCardSyncNow();
-  }, (error) => {
-    console.warn("[sync] feed stream error", error);
-    cardSyncHintsStarted = false;
+function startCardSyncWatch(): void {
+  const controller = cardSyncController;
+  if (!controller || controller === watchingCardSync || cardSyncWatchRetryTimer != null || !navigator.onLine) return;
+  watchingCardSync = controller;
+  const startedAt = Date.now();
+  let retry = true;
+  const check = () => {
+    if (controller === cardSyncController) scheduleCardSync(true);
+  };
+  void controller.watchIndex(check, () => {
+    if (controller !== cardSyncController) return;
+    cardSyncWatchRetryDelay = CARD_SYNC_WATCH_RETRY_MIN_MS;
+    check();
+  }).catch(error => {
+    retry = retriesCardFeed(error);
+    if (controller === cardSyncController) console.warn("[sync] feed stopped", error);
+  }).finally(() => {
+    if (watchingCardSync === controller) watchingCardSync = null;
+    if (!retry || controller !== cardSyncController) return;
+    if (Date.now() - startedAt >= CARD_SYNC_WATCH_RETRY_MAX_MS) cardSyncWatchRetryDelay = CARD_SYNC_WATCH_RETRY_MIN_MS;
+    cardSyncWatchRetryTimer = window.setTimeout(() => {
+      cardSyncWatchRetryTimer = null;
+      startCardSyncWatch();
+    }, cardSyncWatchRetryDelay);
+    cardSyncWatchRetryDelay = Math.min(cardSyncWatchRetryDelay * 2, CARD_SYNC_WATCH_RETRY_MAX_MS);
   });
 }
 
@@ -1422,23 +1444,29 @@ function disposeCardSyncController(): void {
   cardSyncPushPending = false;
   cardSyncController?.dispose();
   cardSyncController = null;
-  cardSyncHintsStarted = false;
+  watchingCardSync = null;
+  if (cardSyncWatchRetryTimer != null) window.clearTimeout(cardSyncWatchRetryTimer);
+  cardSyncWatchRetryTimer = null;
+  cardSyncWatchRetryDelay = CARD_SYNC_WATCH_RETRY_MIN_MS;
 }
 
 async function resetCardSyncAuthorization(): Promise<void> {
   if (cardSyncDisconnecting) return;
   cardSyncDisconnecting = true;
-  cardSyncGeneration += 1;
-  disposeCardSyncController();
   updateCardSyncUi();
   try {
-    await clearCardSyncAuthorization();
     storeCardSyncIntent(false);
     cardSyncIntent = false;
     cardSyncConfigured = false;
     cardSyncIssue = null;
     cardSyncLastSuccess = null;
     cardSyncPushRequested = false;
+    cardSyncGeneration += 1;
+    cardSyncBootstrapPromise = null;
+    syncReconnectAfterOnboarding = false;
+    document.getElementById("sync-reconnect-overlay")?.remove();
+    disposeCardSyncController();
+    await clearCardSyncAuthorization();
     showToast(t("syncLocalOnly"));
   } catch (error) {
     console.warn("[sync] Card disconnect failed", error);
@@ -1452,10 +1480,7 @@ async function resetCardSyncAuthorization(): Promise<void> {
 
 function bootstrapCardSync(): Promise<void> {
   if (cardSyncIntent === false || cardSyncDisconnecting) return Promise.resolve();
-  if (cardSyncController) {
-    startCardSyncHints();
-    return Promise.resolve();
-  }
+  if (cardSyncController) return Promise.resolve();
   if (cardSyncBootstrapPromise) return cardSyncBootstrapPromise;
 
   const generation = cardSyncGeneration;
@@ -1463,7 +1488,6 @@ function bootstrapCardSync(): Promise<void> {
     try {
       if (!cardSyncConfigured && await needsCardSyncReconnect(false) && generation === cardSyncGeneration) {
         cardSyncConfigured = true;
-        cardSyncIssue = "authorization";
         updateCardSyncUi();
       }
       if (generation !== cardSyncGeneration || !navigator.onLine) return;
@@ -1477,7 +1501,7 @@ function bootstrapCardSync(): Promise<void> {
         cardSyncController = controller;
         cardSyncIssue = null;
         recordCardSyncEnabled();
-        startCardSyncHints();
+        startCardSyncWatch();
       } else if (cardSyncConfigured) {
         cardSyncIssue = "authorization";
       }
@@ -1500,29 +1524,29 @@ function bootstrapCardSync(): Promise<void> {
   return pending;
 }
 
-function scheduleCardSyncPush(): void {
+function scheduleCardSync(probe = false): void {
   if (cardSyncIntent === false || cardSyncDisconnecting) return;
   if (!navigator.onLine) {
     void bootstrapCardSync();
     return;
   }
-  cardSyncPushRequested = true;
+  if (!probe) cardSyncPushRequested = true;
   if (!cardSyncController) {
     startBackgroundCardSync();
     return;
   }
   if (cardSyncPushDebounceTimer != null) window.clearTimeout(cardSyncPushDebounceTimer);
   cardSyncPushDebounceTimer = window.setTimeout(() => {
-    void runCardSyncNow();
+    void runCardSyncNow(!cardSyncPushRequested);
   }, CARD_SYNC_PUSH_DEBOUNCE_MS);
   if (cardSyncPushMaxWaitTimer == null) {
     cardSyncPushMaxWaitTimer = window.setTimeout(() => {
-      void runCardSyncNow();
+      void runCardSyncNow(!cardSyncPushRequested);
     }, CARD_SYNC_PUSH_MAX_WAIT_MS);
   }
 }
 
-async function runCardSyncNow(): Promise<void> {
+async function runCardSyncNow(probe = false): Promise<void> {
   clearCardSyncPushTimers();
   if (cardSyncDisconnecting || !navigator.onLine) return;
   const controller = cardSyncController;
@@ -1535,8 +1559,9 @@ async function runCardSyncNow(): Promise<void> {
   cardSyncPushRequested = false;
   updateCardSyncUi();
   try {
-    const result = await controller.syncNow();
-    if (controller !== cardSyncController) return;
+    const sync = () => controller === cardSyncController && navigator.onLine ? controller.syncNow(probe) : null;
+    const result = navigator.locks ? await navigator.locks.request("card-sync", sync) : await sync();
+    if (!result || controller !== cardSyncController) return;
     const { lastError, incomplete, lastSyncedAt } = result.status;
     if (lastError) console.warn("[sync] sync failed", lastError);
     cardSyncIssue = lastError ? "connection" : incomplete ? "incomplete" : null;
@@ -1552,15 +1577,18 @@ async function runCardSyncNow(): Promise<void> {
     updateCardSyncUi();
     if (cardSyncPushPending || cardSyncPushRequested) {
       cardSyncPushPending = false;
-      scheduleCardSyncPush();
+      scheduleCardSync(!cardSyncPushRequested);
     }
   }
 }
 
-async function startBackgroundCardSync(): Promise<void> {
+async function startBackgroundCardSync(probe = true): Promise<void> {
   const generation = cardSyncGeneration;
   await bootstrapCardSync();
-  if (generation === cardSyncGeneration) await runCardSyncNow();
+  if (generation !== cardSyncGeneration || !cardSyncController) return;
+  startCardSyncWatch();
+  if (probe) scheduleCardSync(true);
+  else await runCardSyncNow();
 }
 
 async function connectCardSyncFromUi(): Promise<void> {
@@ -1584,17 +1612,11 @@ async function connectCardSyncFromUi(): Promise<void> {
   }
 }
 
-async function offerSyncReconnect(): Promise<void> {
-  if (syncReconnectOffered || cardSyncIntent === false) return;
+function offerSyncReconnect(): void {
+  if (syncReconnectOffered || cardSyncIntent != null || cardSyncIssue !== "authorization"
+    || cardSyncController || hasDismissedSyncReconnect()) return;
+  if (currentView.kind !== "mine-stack" || !document.getElementById("stack-new-card-btn")) return;
   syncReconnectOffered = true;
-  const generation = cardSyncGeneration;
-  const connected = Boolean(cardSyncController) || cardSyncIntent === true;
-  if (!await needsCardSyncReconnect(connected, hasDismissedSyncReconnect())) return;
-  if (generation !== cardSyncGeneration || cardSyncController) return;
-  if (currentView.kind !== "mine-stack" || !document.getElementById("stack-new-card-btn")) {
-    syncReconnectOffered = false;
-    return;
-  }
   if (document.getElementById("onboarding-overlay")) {
     syncReconnectAfterOnboarding = true;
     return;
@@ -1630,10 +1652,15 @@ function showSyncReconnectNotice(): void {
 }
 
 function startCardSyncRecovery(): void {
+  if (cardSyncController) {
+    startCardSyncWatch();
+    scheduleCardSync(true);
+    return;
+  }
   const now = Date.now();
   if (now - lastCardSyncRecoveryAt < CARD_SYNC_RECOVERY_COOLDOWN_MS) return;
   lastCardSyncRecoveryAt = now;
-  startBackgroundCardSync();
+  void startBackgroundCardSync(true).then(offerSyncReconnect);
 }
 
 function startCardSyncRecoveryListeners(): void {
@@ -1652,6 +1679,11 @@ function startCardSyncRecoveryListeners(): void {
     startCardSyncRecovery();
   });
   window.addEventListener("offline", updateCardSyncUi);
+  const onPageReturn = () => {
+    startCardSyncRecovery();
+  };
+  window.addEventListener("focus", onPageReturn);
+  window.addEventListener("pageshow", onPageReturn);
   window.addEventListener("storage", (event) => {
     if (event.storageArea !== localStorage || event.key !== SYNC_RECONNECTED_KEY) return;
     const intent = parseCardSyncIntent(event.newValue);
@@ -1673,7 +1705,7 @@ function startCardSyncRecoveryListeners(): void {
     if (intent === true) void startBackgroundCardSync();
   });
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") startCardSyncRecovery();
+    if (document.visibilityState === "visible") onPageReturn();
   });
 }
 
@@ -1878,7 +1910,7 @@ async function renderPhotoEdit(entry: ReceivedEntry): Promise<void> {
       return;
     }
     invalidateReceivedPageSnapshot();
-    scheduleCardSyncPush();
+    scheduleCardSync();
     cardPhoto.transform = safeTransform;
     void renderPhotoDetail(entry, true);
   });
@@ -2042,7 +2074,7 @@ function wireFieldEditor(container: HTMLElement, entry: ReceivedEntry, onDone: (
       return;
     }
     invalidateReceivedPageSnapshot();
-    scheduleCardSyncPush();
+    scheduleCardSync();
     // Mutate the in-memory entry too — onDone() re-renders from this same
     // object, and storage alone updating wouldn't be reflected in it.
     entry.data = { ...data, assets: entry.data.assets };
@@ -2125,7 +2157,7 @@ function renderSyncPage(onBack: () => void = renderSettingsPage): void {
     const state = syncPresentation();
     if (!state.actionEnabled) return;
     if (state.action === "connect") void connectCardSyncFromUi();
-    else void startBackgroundCardSync();
+    else void startBackgroundCardSync(false);
   });
   document.getElementById("sync-disconnect-btn")!.addEventListener("click", () => void resetCardSyncAuthorization());
   updateCardSyncUi();
@@ -2437,7 +2469,7 @@ export async function initApp(): Promise<void> {
       if (!entryId) throw new Error("Could not save received card");
       invalidateReceivedPageSnapshot();
       await renderRecipient(data, entryId);
-      scheduleCardSyncPush();
+      scheduleCardSync();
     } catch {
       await renderError();
     }

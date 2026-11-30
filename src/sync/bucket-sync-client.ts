@@ -1,4 +1,4 @@
-import { ClientError, type RemoteBucket } from "@myfield/sdk";
+import { ClientError, type FeedHint, type RemoteBucket } from "@myfield/sdk";
 import { decryptEnvelope, encryptEnvelopeFields, type BucketCryptoKey } from "./bucket-crypto.ts";
 
 export type PullResult<T> = { found: false } | { found: true; versionId: string; payload: T };
@@ -9,8 +9,6 @@ const dec = new TextDecoder();
 
 export class BucketSyncClient {
   private readonly lifetime = new AbortController();
-  private stream: AbortController | null = null;
-  private reconnect: ReturnType<typeof setTimeout> | null = null;
 
   private readonly remote: RemoteBucket;
   private readonly key: BucketCryptoKey;
@@ -62,37 +60,16 @@ export class BucketSyncClient {
     return result.ok ? { ok: true, versionId } : { ok: false, conflict: true, remoteVersionId: null };
   }
 
-  startStream(objectIds: Iterable<string>, onHint: (objectId: string | null) => void, onError?: (error: unknown) => void): void {
-    this.stopStream();
-    if (this.lifetime.signal.aborted) return;
-    const ids = new Set(objectIds);
-    const stream = new AbortController();
-    this.stream = stream;
-    void (async () => {
-      try {
-        const feed = await this.remote.watchFeed({ signal: stream.signal });
-        if (!stream.signal.aborted) onHint(null);
-        for await (const hint of feed) {
-          if (!stream.signal.aborted && ids.has(hint.objectId)) onHint(hint.objectId);
-        }
-        if (!stream.signal.aborted) throw new Error("Card sync feed closed");
-      } catch (error) {
-        if (stream.signal.aborted || this.lifetime.signal.aborted) return;
-        onError?.(error);
-        this.reconnect = setTimeout(() => this.startStream(ids, onHint, onError), 3000);
-      }
-    })();
+  async getHeadVersion(objectId: string): Promise<string | null> {
+    const head = await this.remote.getCurrent(objectId, { signal: this.lifetime.signal });
+    return head?.versionId ?? null;
   }
 
-  stopStream(): void {
-    if (this.reconnect !== null) clearTimeout(this.reconnect);
-    this.reconnect = null;
-    this.stream?.abort();
-    this.stream = null;
+  watchFeed(): Promise<AsyncGenerator<FeedHint>> {
+    return this.remote.watchFeed({ signal: this.lifetime.signal });
   }
 
   dispose(): void {
     this.lifetime.abort();
-    this.stopStream();
   }
 }

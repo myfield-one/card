@@ -17,10 +17,14 @@ test("remote index checkpoint advances when all payloads were applied", () => {
 
 test("an absent photo stays incomplete while unrelated changes publish, then completes on retry", async (t) => {
   const preferences = new Map<string, string>();
+  const indexWrites: (string | null)[] = [];
   const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
     getItem: (key: string) => preferences.get(key) ?? null,
-    setItem: (key: string, value: string) => { preferences.set(key, value); },
+    setItem: (key: string, value: string) => {
+      preferences.set(key, value);
+      if (key === "mycard.sync.index") indexWrites.push(JSON.parse(value).headVersionId);
+    },
   } });
   t.after(() => previous
     ? Object.defineProperty(globalThis, "localStorage", previous)
@@ -39,8 +43,11 @@ test("an absent photo stays incomplete while unrelated changes publish, then com
   const remote = new Map<string, { versionId: string; payload: unknown }>();
   let photoFailure: Error | undefined;
   let version = 0;
-  const controller = createCardSyncController({
+  const payloadReads: string[] = [];
+  let feedHints: { objectId: string; versionId: string }[] = [];
+  const client: Parameters<typeof createCardSyncController>[0] = {
     async pullCurrent(id, parse) {
+      payloadReads.push(id);
       if (id === `asset:${photoId}` && photoFailure) throw photoFailure;
       const record = remote.get(id);
       if (!record) return { found: false };
@@ -54,19 +61,25 @@ test("an absent photo stays incomplete while unrelated changes publish, then com
       remote.set(id, { versionId, payload });
       return { ok: true, versionId };
     },
-    startStream() {},
-    stopStream() {},
+    async getHeadVersion(id) { return remote.get(id)?.versionId ?? null; },
+    async watchFeed() { return (async function* () { yield* feedHints; })(); },
     dispose() {},
-  });
+  };
+  const controller = createCardSyncController(client);
 
   const lastComplete = (await controller.syncNow()).status.lastSyncedAt;
   assert.ok(lastComplete);
+  const idleProbe = await controller.syncNow(true);
+  assert.equal(idleProbe.pulled, 0);
+  assert.equal(idleProbe.pushed, 0);
   remote.set("index:cards", { versionId: "photo-index", payload: buildCardSyncIndex([], [received], timestamp) });
   remote.set(`received:${receivedId}`, { versionId: "photo-card", payload: received });
   photoFailure = new ClientError("HTTP_ERROR", "Missing photo payload", { status: 404 });
   assert.equal((await controller.syncNow()).status.incomplete, true);
   await saveMine([{ v: 2, id: mineId, updatedAt: timestamp, contact: { fn: "Local card" } }]);
+  indexWrites.length = 0;
   const partial = await controller.syncNow();
+  assert.deepEqual(indexWrites, [null]);
   assert.equal(partial.status.incomplete, true);
   assert.equal(partial.status.lastError, null);
   assert.equal(partial.status.lastSyncedAt, lastComplete);
@@ -83,4 +96,38 @@ test("an absent photo stays incomplete while unrelated changes publish, then com
   assert.equal(recovered.status.incomplete, false);
   assert.equal(recovered.status.lastError, null);
   assert.equal((await loadLocalAssetRecord(photoId))?.dataUrl, dataUrl);
+
+  const remoteHead = remote.get("index:cards")?.versionId;
+  assert.ok(remoteHead);
+  assert.equal(JSON.parse(preferences.get("mycard.sync.index")!).headVersionId, remoteHead);
+  controller.dispose();
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open("mycard");
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      const transaction = db.transaction("assets", "readwrite");
+      transaction.objectStore("assets").delete(photoId);
+      transaction.oncomplete = () => { db.close(); resolve(); };
+      transaction.onabort = () => { db.close(); reject(transaction.error); };
+    };
+  });
+  const restarted = createCardSyncController(client);
+  payloadReads.length = 0;
+  assert.equal((await restarted.syncNow(true)).status.incomplete, false);
+  assert.deepEqual(payloadReads, ["index:cards", `asset:${photoId}`]);
+  assert.equal((await loadLocalAssetRecord(photoId))?.dataUrl, dataUrl);
+
+  payloadReads.length = 0;
+  assert.equal((await restarted.syncNow(true)).pulled, 0);
+  assert.deepEqual(payloadReads, []);
+
+  feedHints = [
+    { objectId: `asset:${photoId}`, versionId: "photo-payload" },
+    { objectId: "index:cards", versionId: remoteHead },
+    { objectId: "index:cards", versionId: "new-head" },
+  ];
+  const notifications: string[] = [];
+  await restarted.watchIndex(() => notifications.push("ready"), () => notifications.push("update"));
+  assert.deepEqual(notifications, ["ready", "update"]);
 });

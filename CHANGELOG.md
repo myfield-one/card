@@ -3,6 +3,8 @@
 ## 0.9.8-alpha.0 - Unreleased
 
 - Integrated the MyField SDK.
+- Sync checks for changes over HTTP instead of a live stream.
+- Devices authorized in 0.9.7 keep syncing without authorizing again.
 - Simplified home actions and unified card detail views.
 - Added confirmation for card deletion and removal.
 - Added vCard export for individual cards.
