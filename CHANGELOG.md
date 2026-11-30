@@ -2,12 +2,11 @@
 
 ## 0.9.8-alpha.0 - Unreleased
 
-- Switched sync to the MyField SDK; local cards and synced data are unchanged.
-- Existing sync users reconnect once on each device and are prompted to do so.
-- Added support for serving earlier versions at `/vVERSION/`.
-- Kept My Card actions visible below the stack and added Sync and Export shortcuts.
-- Unified linked and saved card details and added confirmation before deleting or removing cards.
-- Added consistent sync status and kept missing photos eligible for retry.
+- Integrated the MyField SDK.
+- Simplified home actions and unified card detail views.
+- Added confirmation for card deletion and removal.
+- Added vCard export for individual cards.
+- Improved sync recovery, including retries for missing photos.
 
 ## 0.9.7 - 2026-08-07
 
