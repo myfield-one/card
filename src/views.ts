@@ -1651,6 +1651,11 @@ function showSyncReconnectNotice(): void {
 }
 
 function startCardSyncRecovery(): void {
+  if (cardSyncController) {
+    startCardSyncWatch();
+    scheduleCardSync(true);
+    return;
+  }
   const now = Date.now();
   if (now - lastCardSyncRecoveryAt < CARD_SYNC_RECOVERY_COOLDOWN_MS) return;
   lastCardSyncRecoveryAt = now;
