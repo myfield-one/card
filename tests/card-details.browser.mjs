@@ -127,6 +127,7 @@ try {
   await open("", "#stack-add-card-tile");
   const fragment = await evaluate(`import("/src/crypto.ts").then(m => m.encodeCardFragment(${JSON.stringify(card)}))`);
   await open(fragment, "#recipient-home-btn");
+  assert.equal(await evaluate('document.getElementById("recipient-home-btn").textContent'), "Create my card");
   assert.equal(await evaluate('document.getElementById("recipient-received-btn").textContent'), "Received cards");
   await evaluate(`
     Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 15) Chrome/130.0.0.0" });
@@ -173,6 +174,7 @@ try {
 
   await removeAndImmediatelyGoBack("#recipient-more-menu-btn", "#recipient-back-btn");
   await open(fragment, "#recipient-home-btn");
+  assert.equal(await evaluate('document.getElementById("recipient-home-btn").textContent'), "My Card");
   await click("#recipient-back-btn");
   await shown(`[data-open-received]`);
   assert.equal(await evaluate("location.hash"), "");

@@ -875,7 +875,7 @@ async function renderRecipient(data: CardData, entryId: string, onBack = goToRec
   closeMoreMenu();
   scrollToTop();
   const hasOwnCard = (await loadMine()).length > 0;
-  const ownCardLabel = hasOwnCard ? t("backToMyCards") : t("createMyCard");
+  const ownCardLabel = hasOwnCard ? t("myCardAction") : t("createMyCard");
   const inApp = isInAppBrowser(navigator.userAgent);
   const copyUrl = inApp
     ? onBack === goToReceivedRoot ? location.href : `${location.origin}${location.pathname}#${await encodeCardFragment(data)}`
