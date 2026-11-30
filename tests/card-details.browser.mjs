@@ -37,6 +37,7 @@ try {
   client = await CdpClient.connect(targets.find(target => target.type === "page").webSocketDebuggerUrl, { sendTimeoutMs: 7000 });
   await client.send("Runtime.enable");
   await client.send("Page.enable");
+  await client.send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: profile });
   const errors = [];
   client.on("Runtime.exceptionThrown", event => errors.push(event.exceptionDetails.exception?.description ?? event.exceptionDetails.text));
 
@@ -56,6 +57,17 @@ try {
     url.hash = fragment;
     await client.send("Page.navigate", { url: url.href });
     await shown(selector);
+  }
+  async function exportCard(menu, filename, contactName) {
+    await click(menu);
+    assert.equal(await evaluate('document.getElementById("card-menu-export-vcard-btn").textContent'), "Export vCard");
+    await click("#card-menu-export-vcard-btn");
+    const vcard = await waitFor(filename, () => readFile(join(profile, filename), "utf8").catch(error => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    }));
+    assert.ok(vcard.startsWith("BEGIN:VCARD\r\n"));
+    assert.ok(vcard.includes(`\r\nFN:${contactName}\r\n`));
   }
   async function confirm(menu, value) {
     await click(menu);
@@ -115,6 +127,18 @@ try {
   await open("", "#stack-add-card-tile");
   const fragment = await evaluate(`import("/src/crypto.ts").then(m => m.encodeCardFragment(${JSON.stringify(card)}))`);
   await open(fragment, "#recipient-home-btn");
+  assert.equal(await evaluate('document.getElementById("recipient-home-btn").textContent'), "Create my card");
+  assert.equal(await evaluate('document.getElementById("recipient-received-btn").textContent'), "Received cards");
+  await evaluate(`
+    Object.defineProperty(navigator, "userAgent", { configurable: true, value: "Mozilla/5.0 (Linux; Android 15) Chrome/130.0.0.0" });
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+    Object.defineProperty(navigator, "share", { configurable: true, value: async () => { window.sharedVCard = true; } });
+  `);
+  assert.equal(await evaluate('document.getElementById("recipient-download-vcard-link").textContent'), "Add to Contacts");
+  assert.equal(await evaluate('document.getElementById("recipient-download-vcard-link").download'), "Ada.vcf");
+  await exportCard("#recipient-more-menu-btn", "Ada.vcf", "Ada");
+  assert.equal(await evaluate("Boolean(window.sharedVCard)"), false);
+  await evaluate("delete navigator.userAgent; delete navigator.share; delete navigator.canShare");
   await click("#recipient-home-btn");
   await click("#editor-back-btn");
   await shown("#recipient-home-btn");
@@ -150,6 +174,7 @@ try {
 
   await removeAndImmediatelyGoBack("#recipient-more-menu-btn", "#recipient-back-btn");
   await open(fragment, "#recipient-home-btn");
+  assert.equal(await evaluate('document.getElementById("recipient-home-btn").textContent'), "My Card");
   await click("#recipient-back-btn");
   await shown(`[data-open-received]`);
   assert.equal(await evaluate("location.hash"), "");
@@ -160,6 +185,7 @@ try {
 
   await click("#received-back-btn");
   await click("[data-open-mine]");
+  await exportCard("#mine-more-menu-btn", "My_card.vcf", "My card");
   const previousHistoryLength = await evaluate("history.length");
   await evaluate(`const share = document.getElementById("share-btn"); share.click(); share.click();`);
   await shown("#share-done-btn");
