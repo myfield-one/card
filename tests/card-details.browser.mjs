@@ -95,20 +95,34 @@ try {
     export const isCardSyncAuthorizationError = () => false;
     export const resetCardSyncRuntime = () => {};
     export const authorizeCardSync = async () => {};
-    export const clearCardSyncAuthorization = async () => {};
+    export const clearCardSyncAuthorization = async () => {
+      window.syncIntentAtCleanup = localStorage.getItem("mycard.syncReconnected");
+      throw new Error("Simulated authorization cleanup failure");
+    };
     export const onCardSyncDisconnected = () => {};
     export async function connectCardSync() {
+      window.cardSyncBootstrapped = true;
+      if (new URL(location.href).searchParams.has("noSavedSync")) return null;
       let changed = false;
+      window.cardSyncChecks = [];
+      let finishWatch;
       return {
-        startRemoteHints(onHint) {
-          window.requestCardRefresh = () => { changed = true; onHint(); };
+        async watchIndex(onReady, onUpdate) {
+          window.cardSyncWatches = (window.cardSyncWatches || 0) + 1;
+          window.requestCardRefresh = () => { changed = true; onUpdate(); };
+          onReady();
+          await new Promise((resolve, reject) => {
+            finishWatch = resolve;
+            window.failCardSyncWatch = () => reject(new Error("Simulated feed failure"));
+          });
         },
-        async syncNow() {
-          const result = { changed, status: {} };
+        async syncNow(probe) {
+          window.cardSyncChecks.push(probe);
+          const result = { changed, status: {}, pulled: 0, pushed: 0 };
           changed = false;
           return result;
         },
-        dispose() {},
+        dispose() { finishWatch?.(); },
       };
     }
   `).toString("base64");
@@ -205,6 +219,7 @@ try {
   const ownShareHash = await evaluate("location.hash");
   assert.notEqual(ownShareHash, "");
   await evaluate("requestCardRefresh()");
+  await waitFor("feed hint refresh", () => evaluate("location.hash === ''"));
   await shown("#mine-more-menu-btn");
   assert.equal(await evaluate("location.hash"), "");
   assert.equal(await evaluate("history.state?.mycardShare ?? false"), false);
@@ -230,8 +245,35 @@ try {
   await client.send("Page.reload");
   await reloaded;
   await shown("#stack-add-card-tile");
+  await waitFor("startup probe", () => evaluate("window.cardSyncChecks?.length === 1"));
+  assert.deepEqual(await evaluate("window.cardSyncChecks"), [true]);
   assert.equal(await evaluate("location.hash"), "");
   assert.equal(await evaluate(`import("/src/storage.ts").then(async m => (await m.loadReceived()).length)`), 0);
+
+  await evaluate(`
+    const setOriginalTimeout = window.setTimeout;
+    window.setTimeout = (callback, delay, ...args) => {
+      if (delay !== 30_000) return setOriginalTimeout(callback, delay, ...args);
+      window.fireFeedRetry = () => callback(...args);
+      return setOriginalTimeout(() => {}, delay);
+    };
+    window.failCardSyncWatch();
+  `);
+  await waitFor("feed retry scheduled", () => evaluate('typeof window.fireFeedRetry === "function"'));
+  assert.equal(await evaluate("window.cardSyncWatches"), 1);
+  await evaluate("window.fireFeedRetry()");
+  await waitFor("feed restarted", () => evaluate("window.cardSyncWatches === 2"));
+
+  await click("#more-menu-btn");
+  await click("#menu-sync-btn");
+  await click("#sync-disconnect-btn");
+  await waitFor("disconnect cleanup attempted", () => evaluate('window.syncIntentAtCleanup === "0"'));
+  const reloadAfterDisconnect = client.waitForEvent("Page.loadEventFired");
+  await client.send("Page.reload");
+  await reloadAfterDisconnect;
+  await shown("#stack-add-card-tile");
+  assert.equal(await evaluate('localStorage.getItem("mycard.syncReconnected")'), "0");
+  assert.equal(await evaluate("Boolean(window.cardSyncBootstrapped)"), false);
 
   await click("#more-menu-btn");
   await shown("#more-dropdown");
@@ -242,6 +284,15 @@ try {
   ]);
   assert.equal(await has("#more-dropdown"), false);
   assert.equal(await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))'), true);
+  await evaluate('localStorage.removeItem("mycard.syncReconnected")');
+  const freshStart = client.waitForEvent("Page.loadEventFired");
+  await client.send("Page.navigate", { url: new URL("?noSavedSync=1", preview).href });
+  await freshStart;
+  await shown("#home-sync-tip-btn");
+  await click("#home-sync-tip-btn");
+  await waitFor("Connect stays available without saved authorization",
+    () => evaluate('document.getElementById("sync-action-btn")?.disabled === false'));
+
   assert.deepEqual(errors, []);
   console.log("Card detail, IndexedDB, navigation races, and share fragment smoke passed.");
 } finally {

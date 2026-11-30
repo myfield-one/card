@@ -26,8 +26,10 @@ import {
   hashCardAssetDataUrl,
   mergeCardRecord,
   mergeCardSyncIndexes,
+  mineObjectId,
   missingRemoteCardAssetIds,
   parseCardSyncIndex,
+  receivedObjectId,
   type CardSyncAsset,
   type CardSyncIndex,
   type CardSyncIndexEntry,
@@ -53,7 +55,7 @@ export type CardSyncResult = {
 };
 
 type SyncHeadStore = Record<string, string | null>;
-type SyncClient = Pick<BucketSyncClient, "pullCurrent" | "push" | "startStream" | "stopStream" | "dispose">;
+type SyncClient = Pick<BucketSyncClient, "getHeadVersion" | "pullCurrent" | "push" | "watchFeed" | "dispose">;
 
 const SYNC_HEADS_KEY = "mycard.sync.heads";
 const SYNC_INDEX_KEY = "mycard.sync.index";
@@ -204,13 +206,29 @@ export function createCardSyncController(client: SyncClient) {
     throw new Error(`sync conflict did not converge for ${objectId}`);
   }
 
-  async function buildLocalIndex(): Promise<CardSyncIndex> {
-    return buildCardSyncIndex(await loadMine(), await loadReceived(), new Date().toISOString(), await loadDeletedCardEntries());
+  async function readLocalIndex() {
+    const [mine, received, deleted] = await Promise.all([loadMine(), loadReceived(), loadDeletedCardEntries()]);
+    return { index: buildCardSyncIndex(mine, received, new Date().toISOString(), deleted), mine, received };
+  }
+
+  async function localIndexIsComplete(checkpoint: CardSyncIndex): Promise<boolean> {
+    const { index, mine, received } = await readLocalIndex();
+    if (changedCardSyncIndexEntries(checkpoint, index).length) return false;
+    const liveIds = new Set(index.entries.filter(entry => !entry.deleted).map(entry => entry.objectId));
+    const assets = [
+      ...mine.flatMap(card => liveIds.has(mineObjectId(card.id)) ? card.assets ?? [] : []),
+      ...received.flatMap(entry => liveIds.has(receivedObjectId(entry.id)) ? entry.data.assets ?? [] : []),
+    ];
+    const storedPhotoIds = assets.flatMap(asset =>
+      asset.kind === "cardPhoto" && !asset.dataUrl && asset.sourceRef ? [asset.sourceRef.id] : [],
+    );
+    if (!storedPhotoIds.length) return true;
+    const available = new Set(await loadLocalAssetIds());
+    return storedPhotoIds.every(id => available.has(id));
   }
 
   async function pushIndex(index: CardSyncIndex, headVersionId: string | null): Promise<{ ok: true; pushed: number; versionId: string | null } | { ok: false }> {
     if (index.entries.length === 0 && headVersionId === null) {
-      saveIndexRecord({ index, headVersionId: null });
       return { ok: true, pushed: 0, versionId: null };
     }
     const result = await client.push(CARD_SYNC_INDEX_OBJECT_ID, index, {
@@ -218,7 +236,6 @@ export function createCardSyncController(client: SyncClient) {
       parentVersionIds: headVersionId ? [headVersionId] : [],
     });
     if (!result.ok) return { ok: false };
-    saveIndexRecord({ index, headVersionId: result.versionId });
     return { ok: true, pushed: 1, versionId: result.versionId };
   }
 
@@ -438,19 +455,30 @@ export function createCardSyncController(client: SyncClient) {
     };
   }
 
-  async function syncNow(): Promise<CardSyncResult> {
-    setStatus({ running: true, lastError: null, incomplete: false, warnings: [] });
+  async function syncNow(probe = false): Promise<CardSyncResult> {
     const warnings: string[] = [];
     let pulled = 0;
     let pushed = 0;
     let changed = false;
     try {
+      if (probe) {
+        const checkpoint = loadIndexRecord();
+        const head = await client.getHeadVersion(CARD_SYNC_INDEX_OBJECT_ID);
+        if (checkpoint && !status.incomplete && head === checkpoint.headVersionId
+          && await localIndexIsComplete(checkpoint.index)) {
+          const nextStatus = setStatus({
+            connected: true, lastError: null, lastSyncedAt: status.lastSyncedAt ?? new Date().toISOString(),
+          });
+          return { status: nextStatus, changed, pulled, pushed, warnings };
+        }
+      }
+      setStatus({ running: true, lastError: null, warnings: [] });
       for (let attempt = 0; attempt < 3; attempt += 1) {
         const localRecord = loadIndexRecord();
         const previousIndexHeadVersionId = localRecord?.headVersionId ?? null;
         const baseIndex = localRecord?.index || EMPTY_INDEX;
         let skippedRemotePayloads = false;
-        let localIndex = await buildLocalIndex();
+        let localIndex = (await readLocalIndex()).index;
         const localEntries = changedCardSyncIndexEntries(baseIndex, localIndex);
 
         for (const entry of localEntries) {
@@ -461,7 +489,7 @@ export function createCardSyncController(client: SyncClient) {
           warnings.push(...result.warnings);
         }
 
-        localIndex = await buildLocalIndex();
+        localIndex = (await readLocalIndex()).index;
         const remote = await client.pullCurrent(CARD_SYNC_INDEX_OBJECT_ID, parseCardSyncIndex);
         pulled += remote.found ? 1 : 0;
         const remoteIndex = remote.found ? remote.payload : EMPTY_INDEX;
@@ -497,20 +525,18 @@ export function createCardSyncController(client: SyncClient) {
           }
         }
 
-        const finalIndex = mergeCardSyncIndexes(await buildLocalIndex(), mergedIndex);
-        if (remote.found && cardSyncIndexesEqual(finalIndex, remote.payload)) {
-          saveIndexRecord({
-            index: finalIndex,
-            headVersionId: checkpointHeadAfterRemoteApply(remote.versionId, previousIndexHeadVersionId, skippedRemotePayloads),
-          });
-        } else {
-          const publish = await pushIndex(finalIndex, remote.found ? remote.versionId : null);
+        const finalIndex = mergeCardSyncIndexes((await readLocalIndex()).index, mergedIndex);
+        let finalHead = remote.found ? remote.versionId : null;
+        if (!remote.found || !cardSyncIndexesEqual(finalIndex, remote.payload)) {
+          const publish = await pushIndex(finalIndex, finalHead);
           if (!publish.ok) continue;
           pushed += publish.pushed;
-          if (skippedRemotePayloads) {
-            saveIndexRecord({ index: finalIndex, headVersionId: previousIndexHeadVersionId });
-          }
+          finalHead = publish.versionId;
         }
+        saveIndexRecord({
+          index: finalIndex,
+          headVersionId: checkpointHeadAfterRemoteApply(finalHead, previousIndexHeadVersionId, skippedRemotePayloads),
+        });
         const nextStatus = setStatus({
           connected: true, running: false, lastError: null, incomplete: skippedRemotePayloads,
           lastSyncedAt: skippedRemotePayloads ? status.lastSyncedAt : new Date().toISOString(), warnings,
@@ -524,12 +550,18 @@ export function createCardSyncController(client: SyncClient) {
     }
   }
 
-  function startRemoteHints(onHint: (objectId: string | null) => void, onError?: (error: unknown) => void): void {
-    client.startStream([CARD_SYNC_INDEX_OBJECT_ID], onHint, onError);
-  }
-
-  function stop(): void {
-    client.stopStream();
+  async function watchIndex(onReady: () => void, onUpdate: () => void): Promise<void> {
+    const feed = await client.watchFeed();
+    try {
+      onReady();
+      for await (const hint of feed) {
+        if (hint.objectId === CARD_SYNC_INDEX_OBJECT_ID && hint.versionId !== loadIndexRecord()?.headVersionId) {
+          onUpdate();
+        }
+      }
+    } finally {
+      await feed.return(undefined);
+    }
   }
 
   function dispose(): void {
@@ -539,8 +571,7 @@ export function createCardSyncController(client: SyncClient) {
   return {
     status: () => ({ ...status }),
     syncNow,
-    startRemoteHints,
-    stop,
+    watchIndex,
     dispose,
   };
 }

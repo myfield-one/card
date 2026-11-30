@@ -6,8 +6,7 @@ same objects across the user's devices.
 
 The implementation follows the standalone notepad demo pattern: a local
 persistent sync index with a saved remote head, an encrypted remote list object,
-per-object CAS push/pull, and `feed/stream` as a change hint. It does not use
-the worker snapshot API.
+and per-object CAS push/pull. Card uses the SDK change feed and HTTP head checks.
 
 ## Objects
 
@@ -99,15 +98,17 @@ Remote object garbage collection is a later concern.
 
 ## Transport
 
-The sync client should use:
+Card pushes local edits after a short debounce. It uses `watchFeed()` and
+coalesces notifications for new `index:cards` versions into a sync. In the HTTP
+transition release, the SDK polls on a timer.
+Quiet polls back off from one minute to one hour. New feed entries reset the delay.
 
-- per-object `current`/`payload` reads;
-- CAS `commit` writes;
-- `feed/stream` for remote-change hints;
-- no worker snapshot enumeration.
-
-Feed events are hints only. The client still fetches the current head before
-applying changes.
+Startup and subscription readiness share a debounced head check. Card also
+checks on page return and network recovery. An ended subscription retries
+with backoff from 30 seconds to 30 minutes while sync stays enabled.
+An unchanged head skips the index payload when the local index is clean
+and its referenced photos are available. Web Locks serialize sync across tabs
+where supported.
 
 ## Local Behavior
 
@@ -157,5 +158,6 @@ complete sync in the current session and enables the action for its state.
 
 Successful authorization records the intent to sync in the existing
 `mycard.syncReconnected` marker. An explicit disconnect records local-only mode
-in the same marker. Card can still detect legacy keys that require authorization
-when there is no recorded intent.
+in the same marker. On the same origin, Card can restore a compatible 0.9.7
+grant with the original device keys and bucket. The Worker checks the grant
+when signing a fresh session. Authorize again if the grant is no longer valid.

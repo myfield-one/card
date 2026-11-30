@@ -36,8 +36,10 @@ the service worker caches only the root shell, so version paths need a network
 connection.
 
 For a local integration preview, run `npm run dev` with `VITE_MYFIELD_AUTH_URL`
-(or `VITE_WEB_BASE`) pointing at the test Auth. The SDK takes the API address
-and bucket from the grant; existing sync users reconnect once per device.
+(or `VITE_WEB_BASE`) pointing at the test Auth. For legacy grant migration,
+Card uses `VITE_API_BASE` when set and defaults to `https://api.myfield.one`.
+Set `VITE_API_BASE` explicitly when migrating a grant from another environment.
+Use the same browser profile and origin for both versions to share IndexedDB.
 
 The app deploys as static files. `public/_headers` defines cache policy:
 HTML is revalidated, hashed Vite assets are immutable, and public assets use
