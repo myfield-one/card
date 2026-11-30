@@ -149,6 +149,14 @@ try {
     document.querySelector("#card-form").requestSubmit();`);
   await shown("[data-open-mine]");
   assert.equal(await evaluate("location.hash"), "");
+  await evaluate('localStorage.setItem("mycard.locale", "zh-Hans")');
+  await open(fragment, "#recipient-home-btn");
+  assert.equal(await evaluate('document.getElementById("recipient-home-btn").textContent'), "我的名片");
+  await click("#recipient-home-btn");
+  await shown("[data-open-mine]");
+  assert.equal(await evaluate('document.querySelector(".stack-title").textContent'), "我的名片");
+  assert.equal(await evaluate('document.querySelector(".home-cards").getAttribute("aria-label")'), "我的名片");
+  await evaluate('localStorage.setItem("mycard.locale", "en")');
   const entryId = await evaluate(`import("/src/storage.ts").then(async m => {
     const [first] = await m.loadReceived();
     const data = { ...first.data, contact: { fn: "Ada Updated" } };
@@ -181,14 +189,19 @@ try {
   await open(fragment, "#recipient-home-btn");
   await confirm("#recipient-more-menu-btn", "remove");
   await shown(".list-empty");
+  assert.equal(await evaluate('document.getElementById("toast").textContent'), "Removed");
   assert.equal(await evaluate("location.hash"), "");
 
   await click("#received-back-btn");
   await click("[data-open-mine]");
+  const shareFooterVisible = () => evaluate('document.getElementById("detail-footer").getClientRects().length > 0');
+  assert.equal(await shareFooterVisible(), false);
   await exportCard("#mine-more-menu-btn", "My_card.vcf", "My card");
   const previousHistoryLength = await evaluate("history.length");
   await evaluate(`const share = document.getElementById("share-btn"); share.click(); share.click();`);
   await shown("#share-done-btn");
+  assert.equal(await shareFooterVisible(), true);
+  assert.equal(await has("#privacy-info-btn"), true);
   const ownShareHash = await evaluate("location.hash");
   assert.notEqual(ownShareHash, "");
   await evaluate("requestCardRefresh()");
@@ -196,10 +209,16 @@ try {
   assert.equal(await evaluate("location.hash"), "");
   assert.equal(await evaluate("history.state?.mycardShare ?? false"), false);
   assert.equal(await evaluate("history.length"), previousHistoryLength + 1);
+  assert.equal(await shareFooterVisible(), false);
+  await click("#share-btn");
+  await click("#share-done-btn");
+  assert.equal(await shareFooterVisible(), false);
+  assert.equal(await has("#privacy-info-btn"), false);
 
   const mineId = await evaluate(`import("/src/storage.ts").then(async m => (await m.loadMine())[0].id)`);
   await confirm("#mine-more-menu-btn", "remove");
   await shown("#stack-add-card-tile");
+  assert.equal(await evaluate('document.getElementById("toast").textContent'), "Deleted");
   const mineState = await evaluate(`import("/src/storage.ts").then(async m => ({
     count: (await m.loadMine()).length,
     markers: (await m.loadDeletedCardEntries()).filter(entry => entry.kind === "mine").map(entry => entry.id),
@@ -217,6 +236,10 @@ try {
   await click("#more-menu-btn");
   await shown("#more-dropdown");
   await open("invalid-share", ".error-panel");
+  assert.equal(await evaluate('document.querySelector(".error-panel h1").textContent'), "Couldn’t open this card");
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".error-panel p"), p => p.textContent)'), [
+    "Scan the QR code again or open the full link in your browser.",
+  ]);
   assert.equal(await has("#more-dropdown"), false);
   assert.equal(await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }))'), true);
   assert.deepEqual(errors, []);

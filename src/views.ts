@@ -466,7 +466,7 @@ export function renderDetail(data: MineCard): void {
       <button class="btn btn-primary" id="share-btn">${esc(t("share"))}</button>
     </div>
     <div id="detail-info">${contactSheetHtml(data)}</div>
-    <div class="footer-mark" id="detail-footer">${esc(t("onlyYouCanEditOrShare"))}</div>
+    <div class="footer-mark" id="detail-footer" hidden></div>
   `;
 
   const flip = document.getElementById("card-flip") as HTMLElement;
@@ -496,13 +496,15 @@ export function renderDetail(data: MineCard): void {
   const showFront = (): void => {
     flipTo(cardFaceHtml(data));
     infoEl.innerHTML = contactSheetHtml(data);
-    footerEl.textContent = t("onlyYouCanEditOrShare");
+    footerEl.hidden = true;
+    footerEl.replaceChildren();
   };
 
   const showShareDetails = (url: string): void => {
     infoEl.innerHTML = shareActionsHtml();
     wireShareActions(infoEl, url);
     footerEl.innerHTML = `${esc(t("shareServerPrivacyNote"))} <button type="button" class="privacy-info-btn" id="privacy-info-btn" aria-label="${esc(t("privacyInfoAriaLabel"))}">i</button>`;
+    footerEl.hidden = false;
     document.getElementById("privacy-info-btn")!.addEventListener("click", () => {
       if (sharing) history.replaceState(null, "", location.pathname);
       renderPrivacyPage();
@@ -860,7 +862,7 @@ async function removeReceivedCard(id: string): Promise<void> {
   }
   invalidateReceivedPageSnapshot();
   scheduleCardSyncPush();
-  showToast(t("deleted"));
+  showToast(t("removed"));
   const view = currentView;
   if (view.kind === "received-list") {
     void renderReceivedPage(view.scrollY ?? window.scrollY);
@@ -875,7 +877,7 @@ async function renderRecipient(data: CardData, entryId: string, onBack = goToRec
   closeMoreMenu();
   scrollToTop();
   const hasOwnCard = (await loadMine()).length > 0;
-  const ownCardLabel = hasOwnCard ? t("myCardAction") : t("createMyCard");
+  const ownCardLabel = hasOwnCard ? t("myCard") : t("createMyCard");
   const inApp = isInAppBrowser(navigator.userAgent);
   const copyUrl = inApp
     ? onBack === goToReceivedRoot ? location.href : `${location.origin}${location.pathname}#${await encodeCardFragment(data)}`
@@ -941,11 +943,10 @@ export async function renderError(): Promise<void> {
   currentView = { kind: "other" };
   const hasOwnCard = (await loadMine()).length > 0;
   const hasReceivedCards = (await loadReceived()).length > 0;
-  const ownCardLabel = hasOwnCard ? t("myCardAction") : t("createMyCard");
+  const ownCardLabel = hasOwnCard ? t("myCard") : t("createMyCard");
   stage.innerHTML = `
     <div class="error-panel">
       <h1>${esc(t("linkUnreadableTitle"))}</h1>
-      <p>${esc(t("linkUnreadableBody"))}</p>
       <p>${esc(t("linkRecoveryHint"))}</p>
       <div class="btn-row">
         <button type="button" class="btn btn-primary" id="error-home-btn">${esc(ownCardLabel)}</button>
